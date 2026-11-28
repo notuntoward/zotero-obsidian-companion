@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   dismiss: vi.fn(),
   monitor: vi.fn(),
   stopMonitor: vi.fn(),
+  collectionMonitor: vi.fn(),
+  stopCollectionMonitor: vi.fn(),
 }));
 vi.mock("../src/modules/noteIndicators", () => ({
   startNoteIndicators: vi.fn(),
@@ -24,8 +26,13 @@ vi.mock("../src/utils/progressNotice", () => ({
   showDismissibleNotice: mocks.show,
 }));
 vi.mock("../src/modules/autoSync", () => ({
+  requestCollectionRescan: vi.fn(),
   startAutoSync: vi.fn(),
   stopAutoSync: vi.fn(),
+}));
+vi.mock("../src/modules/collectionChangeMonitor", () => ({
+  startCollectionChangeMonitor: mocks.collectionMonitor,
+  stopCollectionChangeMonitor: mocks.stopCollectionMonitor,
 }));
 vi.mock("../src/modules/attachmentBaseMonitor", () => ({
   startAttachmentBaseMonitor: mocks.monitor,
@@ -58,7 +65,11 @@ describe("startup notices", () => {
 
   it("does not announce readiness before the initial reconciliation scan", async () => {
     await hooks.onStartup();
+    const { requestCollectionRescan } = await import("../src/modules/autoSync");
     expect(mocks.monitor).toHaveBeenCalledOnce();
+    expect(mocks.collectionMonitor).toHaveBeenCalledWith(
+      requestCollectionRescan,
+    );
     expect(mocks.show).not.toHaveBeenCalled();
   });
 

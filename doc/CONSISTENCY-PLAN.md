@@ -18,8 +18,9 @@ External or unindexed links cannot be guaranteed to update.
 
 ## Current state and next step
 
-- Stage: Stage 3 follow-up implemented; its live managed Bike recheck passed, and the collection-baseline and conflict-review removal is complete.
-- Next: Stage 4, in-session collection changes.
+- Stage: Stage 4 in-session collection changes are implemented and covered by
+  focused tests; live Zotero behavior still needs testing.
+- Next: Stage 5, citation keys and attachments.
 - Collection names and Zotero tags are normalized to lowercase, hyphen-separated lists (spaces and underscores become `-`) without `obsLitNote`; hierarchy is not represented.
 - Zotero collection membership is authoritative when collection data is present; Saver updates `zotero_collections` without collection baselines or conflict reviews. Missing collection data preserves the existing value.
 - New and synchronized literature notes keep `zotero_tags` and `zotero_collections` as lists, using `[]` when empty; missing properties on existing notes are repaired through Obsidian's frontmatter API.
@@ -90,13 +91,16 @@ baselines.
 
 ### 4. In-session collection changes
 
-- [ ] Detect item membership changes and collection renames and deletions,
-      including changes affecting many notes.
-- [ ] Coalesce events, re-read current state, and serialize with reviews. If
-      event details are insufficient, safely recheck rather than guess.
-- [ ] Reconcile missed changes on reconnect or restart.
-- [ ] Test bursts, changed notes, paused checks, offline recovery, and manual
-      updates while automatic checks are paused.
+- [x] Detect item membership changes and collection renames and deletions.
+      Coalesce notifications and safely re-read current item and collection
+      state through the existing full-note reconciliation scan.
+- [x] Defer a follow-up scan until active reconciliation finishes; use the
+      existing scan handshake and review queue so Saver can serialize with
+      pending reviews and retry busy starts.
+- [x] Reconcile missed changes through the existing full scan on reconnect or
+      restart.
+- [x] Test event bursts, changed collection data, active scans, paused checks,
+      offline recovery, and manual checks while automatic checks are paused.
 
 ### 5. Citation keys and attachments
 

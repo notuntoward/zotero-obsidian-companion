@@ -39,6 +39,8 @@ let lastWarning = "";
 let lastReport = "";
 let timer: ReturnType<typeof setTimeout> | undefined;
 let running = false;
+let collectionRescanPending = false;
+let collectionStateDirty = false;
 let scanId = "";
 let scanStarted = false;
 let scanWorkDone = false;
@@ -377,6 +379,7 @@ function warn(message: string): void {
 
 export async function syncExistingNotesOnce(
   sessionScan = false,
+  refreshItems = false,
 ): Promise<boolean> {
   if (!addon.data.alive) return false;
   readReviewJournal();
@@ -432,7 +435,15 @@ export async function syncExistingNotesOnce(
     }
     let payload;
     try {
-      payload = await getSyncPayload(candidates[0]);
+      const item = candidates[0];
+      if (refreshItems) {
+        await item.reload();
+        if (item.deleted || !item.isRegularItem()) {
+          complete = false;
+          continue;
+        }
+      }
+      payload = await getSyncPayload(item);
     } catch (error) {
       warn(
         `Could not read Zotero item ${identity.itemkey}: ${error instanceof Error ? error.message : String(error)}`,
@@ -1710,7 +1721,9 @@ async function run(): Promise<void> {
         libraryURIsBackfilled = true;
       }
       scanWorkDone =
-        scanPaused && !scanManual ? true : await syncExistingNotesOnce(true);
+        scanPaused && !scanManual
+          ? true
+          : await syncExistingNotesOnce(true, collectionStateDirty);
       if (!scanWorkDone) {
         if (scanIssue) throw new Error(scanIssue);
         return;
@@ -1731,6 +1744,8 @@ async function run(): Promise<void> {
       status: scanPaused ? "paused" : "complete",
     });
     scanComplete = true;
+    if (!collectionRescanPending && (!scanPaused || scanManual))
+      collectionStateDirty = false;
     dismissSyncNotice?.();
     if (!scanPaused)
       dismissSyncNotice = showDismissibleNotice(getString("startup-finish"));
@@ -1771,7 +1786,10 @@ async function run(): Promise<void> {
     }
   } finally {
     running = false;
-    if (!scanComplete) schedule(3000);
+    if (collectionRescanPending) {
+      collectionRescanPending = false;
+      restartScan(0);
+    } else if (!scanComplete) schedule(3000);
   }
 }
 
@@ -1800,6 +1818,16 @@ export function startAutoSync(): void {
   reviewPolling = true;
 }
 
+export function requestCollectionRescan(): void {
+  if (!addon.data.alive) return;
+  collectionStateDirty = true;
+  if (running) {
+    collectionRescanPending = true;
+    return;
+  }
+  restartScan(0);
+}
+
 export function stopAutoSync(): void {
   dismissSyncNotice?.();
   dismissSyncNotice = undefined;
@@ -1809,6 +1837,8 @@ export function stopAutoSync(): void {
   if (timer) clearTimeout(timer);
   timer = undefined;
   scanId = "";
+  collectionRescanPending = false;
+  collectionStateDirty = false;
   lastObsidianSession = "";
   scanStarted = false;
   scanWorkDone = false;

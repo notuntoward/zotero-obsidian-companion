@@ -7,7 +7,15 @@ import { getString, initLocale } from "./utils/locale";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { createZToolkit } from "./utils/ztoolkit";
 import { registerHotkeys } from "./modules/hotkeys";
-import { startAutoSync, stopAutoSync } from "./modules/autoSync";
+import {
+  requestCollectionRescan,
+  startAutoSync,
+  stopAutoSync,
+} from "./modules/autoSync";
+import {
+  startCollectionChangeMonitor,
+  stopCollectionChangeMonitor,
+} from "./modules/collectionChangeMonitor";
 import {
   startAttachmentBaseMonitor,
   stopAttachmentBaseMonitor,
@@ -39,6 +47,7 @@ async function onStartup() {
 
   startAttachmentBaseMonitor();
   startAutoSync();
+  startCollectionChangeMonitor(requestCollectionRescan);
   startNoteIndicators();
 }
 
@@ -60,6 +69,7 @@ async function onMainWindowUnload(_win: Window): Promise<void> {
 function onShutdown(): void {
   addon.data.alive = false;
   stopNoteIndicators();
+  stopCollectionChangeMonitor();
   stopAttachmentBaseMonitor();
   stopAutoSync();
   ztoolkit.unregisterAll();

@@ -56,6 +56,7 @@ vi.mock("../src/utils/locale", () => ({
 
 import {
   processReviewRequests,
+  requestCollectionRescan,
   startAutoSync,
   stopAutoSync,
   syncExistingNotesOnce,
@@ -2281,6 +2282,141 @@ describe("automatic note reconciliation", () => {
     );
     return { zotero, entry, item, payload };
   }
+  it("re-reads changed collections after reconnecting during an in-session rescan", async () => {
+    vi.useFakeTimers();
+    try {
+      const { zotero, item, payload } = startupRecoveryFixture();
+      zotero.Prefs.set("extensions.test.reviewJournal", "[]");
+      zotero.Prefs.set("extensions.test.pauseAutomaticChecks", false);
+      let currentPayload = { ...payload, collections: ["Old Collection"] };
+      mocks.payload.mockImplementation(async () => currentPayload);
+      mocks.post.mockImplementation(async (request: any) =>
+        request.action === "sync"
+          ? {
+              success: true,
+              results: [{ citekey: currentPayload.citekey, status: "updated" }],
+            }
+          : { success: true },
+      );
+
+      startAutoSync();
+      await vi.advanceTimersByTimeAsync(9000);
+      const syncs = () =>
+        mocks.post.mock.calls
+          .map(([request]) => request)
+          .filter((request) => request.action === "sync");
+      expect(syncs()).toHaveLength(1);
+
+      mocks.ready.mockResolvedValue(false);
+      currentPayload = { ...payload, collections: ["Renamed Collection"] };
+      requestCollectionRescan();
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(syncs()).toHaveLength(1);
+
+      mocks.ready.mockResolvedValue(true);
+      await vi.advanceTimersByTimeAsync(12000);
+
+      expect(syncs()).toHaveLength(2);
+      expect(syncs()[1].data[0].collections).toEqual(["Renamed Collection"]);
+      expect(item.reload).toHaveBeenCalled();
+    } finally {
+      stopAutoSync();
+      vi.useRealTimers();
+    }
+  });
+  it("defers a collection rescan requested during active reconciliation", async () => {
+    vi.useFakeTimers();
+    try {
+      const { zotero, item, payload } = startupRecoveryFixture();
+      zotero.Prefs.set("extensions.test.reviewJournal", "[]");
+      zotero.Prefs.set("extensions.test.pauseAutomaticChecks", false);
+      let rescanRequested = false;
+      mocks.post.mockImplementation(async (request: any) => {
+        if (request.action === "sync") {
+          if (!rescanRequested) {
+            rescanRequested = true;
+            requestCollectionRescan();
+          }
+          return {
+            success: true,
+            results: [{ citekey: payload.citekey, status: "updated" }],
+          };
+        }
+        return { success: true };
+      });
+
+      startAutoSync();
+      await vi.advanceTimersByTimeAsync(15000);
+
+      const requests = mocks.post.mock.calls.map(([request]) => request);
+      const starts = requests.filter(
+        (request) => request.action === "initial-review-scan-start",
+      );
+      const ends = requests.filter(
+        (request) => request.action === "initial-review-scan-end",
+      );
+      expect(starts).toHaveLength(2);
+      expect(ends).toHaveLength(2);
+      expect(starts[0].scanId).not.toBe(starts[1].scanId);
+      expect(
+        requests.findIndex(
+          (request) =>
+            request.action === "initial-review-scan-end" &&
+            request.scanId === starts[0].scanId,
+        ),
+      ).toBeLessThan(
+        requests.findIndex(
+          (request) =>
+            request.action === "initial-review-scan-start" &&
+            request.scanId === starts[1].scanId,
+        ),
+      );
+      expect(item.reload).toHaveBeenCalled();
+    } finally {
+      stopAutoSync();
+      vi.useRealTimers();
+    }
+  });
+  it("retains a collection change while paused and refreshes it after resume", async () => {
+    vi.useFakeTimers();
+    try {
+      const { zotero, item, payload } = startupRecoveryFixture();
+      zotero.Prefs.set("extensions.test.reviewJournal", "[]");
+      zotero.Prefs.set("extensions.test.pauseAutomaticChecks", true);
+      mocks.payload.mockResolvedValue({
+        ...payload,
+        collections: ["Renamed Collection"],
+      });
+      mocks.post.mockImplementation(async (request: any) =>
+        request.action === "sync"
+          ? {
+              success: true,
+              results: [{ citekey: payload.citekey, status: "updated" }],
+            }
+          : { success: true },
+      );
+
+      startAutoSync();
+      await vi.advanceTimersByTimeAsync(5000);
+      requestCollectionRescan();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(
+        mocks.post.mock.calls.some(([request]) => request.action === "sync"),
+      ).toBe(false);
+
+      zotero.Prefs.set("extensions.test.pauseAutomaticChecks", false);
+      await vi.advanceTimersByTimeAsync(12000);
+
+      const syncRequest = mocks.post.mock.calls
+        .map(([request]) => request)
+        .find((request) => request.action === "sync");
+      expect(syncRequest.data[0].collections).toEqual(["Renamed Collection"]);
+      expect(item.reload).toHaveBeenCalled();
+    } finally {
+      stopAutoSync();
+      vi.useRealTimers();
+    }
+  });
   it("backfills unique legacy library identities before startup reconciliation", async () => {
     vi.useFakeTimers();
     try {
