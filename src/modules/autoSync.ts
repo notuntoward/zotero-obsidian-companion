@@ -12,6 +12,13 @@ import { fillMissingLibraryURIs } from "./indicatorCleanup";
 import { moveReviewedAttachments } from "./attachmentMover";
 import type { AttachmentMoveRequest } from "./attachmentMover";
 import { getAttachmentBaseValidationState } from "./attachmentBaseMonitor";
+import {
+  capturePreservedAttachmentSnapshots,
+  initializePreservedAttachmentInventory,
+  migratePreservedAttachmentSnapshots,
+  readPreservedAttachmentInventory,
+  saveReceivedPreservation,
+} from "./preservedAttachmentInventory";
 import { showDismissibleNotice } from "../utils/progressNotice";
 import { getString } from "../utils/locale";
 import { showNoteMatchReport, closeNoteMatchReport } from "./noteMatchReport";
@@ -52,6 +59,9 @@ let scanComplete = false;
 let scanSessionMismatch = false;
 let scanIssue = "";
 let libraryURIsBackfilled = false;
+let preservationInventoryPrepared = false;
+let preservationSnapshotsCaptured = false;
+let preservationMigrationComplete = false;
 const scannedIdentities = new Set<string>();
 const reportedUncertain = new Set<string>();
 let reviewTimer: ReturnType<typeof setTimeout> | undefined;
@@ -292,6 +302,44 @@ async function reportUncertain(
 
 async function finishAcknowledgement(entry: JournalEntry): Promise<void> {
   try {
+    const paths = [
+      ...(entry.repairPaths || []),
+      ...(entry.attachmentPaths || []).filter(
+        (path) => path.archivePath || path.archiveDirectory,
+      ),
+    ];
+    if (paths.length) {
+      const inventory = readPreservedAttachmentInventory().filter(
+        (record) =>
+          record.itemkey === entry.itemkey &&
+          record.libraryURI === entry.libraryURI,
+      );
+      if (
+        paths.some(
+          (path) =>
+            !inventory.some(
+              (record) =>
+                Array.isArray(record.preservedCopies) &&
+                record.preservedCopies.some(
+                  (copy: unknown) =>
+                    !!copy &&
+                    typeof copy === "object" &&
+                    (copy as Record<string, unknown>).sourceKey ===
+                      path.itemkey &&
+                    (copy as Record<string, unknown>).sourcePath ===
+                      (path.archivePath ||
+                        path.archiveDirectory ||
+                        path.sourcePath) &&
+                    (copy as Record<string, unknown>).destinationPath ===
+                      path.destinationPath,
+                ),
+            ),
+        )
+      )
+        throw new Error(
+          "The interrupted attachment paths are not yet saved in the local inventory.",
+        );
+    }
     const response = await postReview({
       action: "review-uncertain-acknowledged",
       itemkey: entry.itemkey,
@@ -384,6 +432,10 @@ export async function syncExistingNotesOnce(
   if (!addon.data.alive) return false;
   readReviewJournal();
   if (!(await isObsidianServerReady())) return false;
+  if (!preservationInventoryPrepared) {
+    await initializePreservedAttachmentInventory(postToObsidian);
+    preservationInventoryPrepared = true;
+  }
   let complete = true;
   const identities = await getNoteIdentities();
   const libraries = Zotero.Libraries.getAll().filter(
@@ -825,6 +877,22 @@ async function repairInterruptedAttachments(
           completed.error ||
           "Obsidian did not update the note links.",
       );
+    if (
+      moved.some(
+        (move) =>
+          move.preservedSource || move.archivePath || move.archiveDirectory,
+      ) &&
+      completed.results[0].preservation === undefined
+    )
+      throw new Error(
+        "Obsidian did not return the attachment preservation record.",
+      );
+    await saveReceivedPreservation(
+      completed.results[0].preservation,
+      original.itemkey,
+      original.libraryURI,
+      postToObsidian,
+    );
     const journalAfterRepair = readReviewJournal();
     const finished = journalAfterRepair.find((current) =>
       sameReview(current, original),
@@ -869,6 +937,8 @@ export async function processReviewRequests(
   if (!addon.data.alive) return false;
   readReviewJournal();
   if (!(await isObsidianServerReady())) return false;
+  await initializePreservedAttachmentInventory(postToObsidian);
+  preservationInventoryPrepared = true;
   for (const entry of reportJournal ? readReviewJournal() : []) {
     if (entry.state === "ack-pending") await finishAcknowledgement(entry);
     else if (
@@ -883,15 +953,13 @@ export async function processReviewRequests(
   }
   const response = await Zotero.HTTP.request(
     "GET",
-    "http://127.0.0.1:27124/lit-note-review-requests?bulk=1",
+    "http://127.0.0.1:27124/lit-note-review-requests?bulk=1&preservation=1",
     { timeout: 5000 },
   );
   const data = JSON.parse(response.responseText);
-  if (
-    !data.success ||
-    !Array.isArray(data.requests) ||
-    !Array.isArray(data.pending)
-  )
+  if (!data.success)
+    throw new Error(data.error || "Obsidian returned invalid review requests.");
+  if (!Array.isArray(data.requests) || !Array.isArray(data.pending))
     throw new Error("Obsidian returned invalid review requests.");
   if (
     data.acknowledgedUncertain !== undefined &&
@@ -907,6 +975,9 @@ export async function processReviewRequests(
       (scanComplete || scanSessionMismatch)
     ) {
       lastObsidianSession = data.obsidianSession;
+      preservationInventoryPrepared = false;
+      preservationSnapshotsCaptured = false;
+      preservationMigrationComplete = false;
       recoveredAutomatic.clear();
       restartScan(0);
       allowReviewsBeforeScan = false;
@@ -1233,6 +1304,22 @@ export async function processReviewRequests(
             "The attachment files moved, but Obsidian did not update the note links.",
         );
       }
+      if (
+        moved.some(
+          (move) =>
+            move.preservedSource || move.archivePath || move.archiveDirectory,
+        ) &&
+        completed.results[0].preservation === undefined
+      )
+        throw new Error(
+          "Obsidian did not return the attachment preservation record.",
+        );
+      await saveReceivedPreservation(
+        completed.results[0].preservation,
+        request.itemkey,
+        request.libraryURI,
+        postToObsidian,
+      );
       completeReview();
       return more;
     }
@@ -1568,15 +1655,39 @@ async function recoverInitialReview(
     const response = await postReview({
       action: "review-recover",
       data: [payload],
-      ...(entry.operation === "auto-attachment" && entry.attachmentPaths
-        ? { automaticAttachmentPaths: entry.attachmentPaths }
-        : {}),
+      ...(entry.repairPaths?.length
+        ? {
+            automaticAttachmentPaths: [
+              ...(entry.attachmentPaths || []),
+              ...entry.repairPaths,
+            ],
+            repairRecovery: true,
+          }
+        : entry.operation === "auto-attachment" && entry.attachmentPaths
+          ? { automaticAttachmentPaths: entry.attachmentPaths }
+          : {}),
     });
+    if (
+      (entry.repairPaths?.length ||
+        entry.attachmentPaths?.some(
+          (path) => path.archivePath || path.archiveDirectory,
+        )) &&
+      response?.results?.[0]?.preservation === undefined
+    )
+      throw new Error(
+        "Obsidian did not return the interrupted attachment preservation record.",
+      );
     if (
       response?.results?.length === 1 &&
       response.results[0]?.status === "attachment-error" &&
       response.results[0]?.citekey === payload.citekey
     ) {
+      await saveReceivedPreservation(
+        response.results[0].preservation,
+        entry.itemkey,
+        entry.libraryURI,
+        postToObsidian,
+      );
       deferredAttachmentRecovery.add(key);
       return "deferred";
     }
@@ -1606,6 +1717,12 @@ async function recoverInitialReview(
       JSON.stringify(currentPayload.payload) !== snapshot
     )
       throw new Error("The Zotero item changed during recovery.");
+    await saveReceivedPreservation(
+      response.results[0].preservation,
+      entry.itemkey,
+      entry.libraryURI,
+      postToObsidian,
+    );
     const journal = readReviewJournal();
     const current = journal.find((candidate) => sameReview(candidate, entry));
     if (
@@ -1710,8 +1827,20 @@ async function run(): Promise<void> {
     }
     if (!scanWorkDone) {
       if (getAttachmentBaseValidationState() === "pending") return;
+      if (!preservationInventoryPrepared) {
+        await initializePreservedAttachmentInventory(postToObsidian);
+        preservationInventoryPrepared = true;
+      }
+      if (!preservationSnapshotsCaptured) {
+        await capturePreservedAttachmentSnapshots(postToObsidian);
+        preservationSnapshotsCaptured = true;
+      }
       await reportInitialJournal();
       scanIssue = "";
+      if (!(scanPaused && !scanManual) && !preservationMigrationComplete) {
+        await migratePreservedAttachmentSnapshots(postToObsidian);
+        preservationMigrationComplete = true;
+      }
       if (!(scanPaused && !scanManual) && !libraryURIsBackfilled) {
         if (!(await fillMissingLibraryURIs({ notify: false }))) {
           throw new Error(
@@ -1848,6 +1977,9 @@ export function stopAutoSync(): void {
   scanComplete = false;
   scanSessionMismatch = false;
   libraryURIsBackfilled = false;
+  preservationInventoryPrepared = false;
+  preservationSnapshotsCaptured = false;
+  preservationMigrationComplete = false;
   scannedIdentities.clear();
   reportedUncertain.clear();
   recoveredAutomatic.clear();

@@ -8,6 +8,10 @@ import {
   resizeCompactProgressWindow,
 } from "../utils/progressNotice";
 import { focusMainWindow } from "../utils/alert";
+import {
+  hasPreservedAttachmentInventory,
+  publishPreservedAttachmentInventory,
+} from "./preservedAttachmentInventory";
 
 declare const Zotero: any;
 declare const addon: any;
@@ -540,6 +544,38 @@ export function ensureObsidianConnection(
  * Send an action payload to Obsidian's Perplexity Saver HTTP server.
  */
 export async function postToObsidian(payload: any): Promise<any> {
+  if (
+    [
+      "sync",
+      "update",
+      "review-sync",
+      "bulk-review-sync",
+      "review-recheck",
+      "review-recover",
+      "apply-sync",
+      "validate-zotero-key",
+      "attachment-auto-prepare",
+      "attachment-repair-prepare",
+      "attachment-move-complete",
+      "attachment-repair-complete",
+    ].includes(payload.action)
+  ) {
+    try {
+      if (hasPreservedAttachmentInventory()) {
+        await publishPreservedAttachmentInventory(postToObsidianRaw);
+        payload = { ...payload, preservationInventory: true };
+      }
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+  return postToObsidianRaw(payload);
+}
+
+async function postToObsidianRaw(payload: any): Promise<any> {
   try {
     const resp = await Zotero.HTTP.request(
       "POST",

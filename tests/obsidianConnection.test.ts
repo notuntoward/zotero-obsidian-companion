@@ -43,6 +43,9 @@ describe("obsidianConnection", () => {
       HTTP: {
         request: vi.fn(),
       },
+      Prefs: {
+        get: vi.fn().mockReturnValue(undefined),
+      },
       Utilities: {
         Internal: {
           subprocess: vi.fn().mockResolvedValue(""),
@@ -64,6 +67,7 @@ describe("obsidianConnection", () => {
         config: {
           addonRef: "zoteroobsidian",
           addonName: "Obsidian",
+          prefsPrefix: "extensions.test",
         },
         ztoolkit: {
           ProgressWindow,
@@ -344,6 +348,43 @@ describe("obsidianConnection", () => {
   });
 
   describe("postToObsidian", () => {
+    it("publishes the local inventory before reconciliation and stops if sharing fails", async () => {
+      mockZotero.Prefs.get.mockReturnValue("[]");
+      mockZotero.HTTP.request.mockResolvedValueOnce({
+        status: 200,
+        responseText: JSON.stringify({ success: true }),
+      });
+      mockZotero.HTTP.request.mockResolvedValueOnce({
+        status: 200,
+        responseText: JSON.stringify({ success: true, results: [] }),
+      });
+      await expect(
+        postToObsidian({ action: "sync", data: [] }),
+      ).resolves.toEqual({ success: true, results: [] });
+      expect(JSON.parse(mockZotero.HTTP.request.mock.calls[0][2].body)).toEqual(
+        { action: "set-preserved-attachment-inventory", snapshots: [] },
+      );
+      expect(JSON.parse(mockZotero.HTTP.request.mock.calls[1][2].body)).toEqual(
+        { action: "sync", data: [], preservationInventory: true },
+      );
+
+      mockZotero.HTTP.request.mockClear();
+      mockZotero.HTTP.request.mockResolvedValueOnce({
+        status: 400,
+        statusText: "Bad Request",
+        responseText: JSON.stringify({ error: "Unsupported" }),
+      });
+      await expect(
+        postToObsidian({ action: "sync", data: [] }),
+      ).resolves.toEqual(
+        expect.objectContaining({
+          success: false,
+          error: expect.stringContaining("Unsupported"),
+        }),
+      );
+      expect(mockZotero.HTTP.request).toHaveBeenCalledOnce();
+    });
+
     it("posts payload and returns parsed JSON response", async () => {
       mockZotero.HTTP.request.mockResolvedValueOnce({
         status: 200,

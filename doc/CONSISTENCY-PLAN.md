@@ -20,7 +20,7 @@ External or unindexed links cannot be guaranteed to update.
 
 - Stage: Stage 4 in-session collection changes are implemented and covered by
   focused tests; live Zotero behavior still needs testing.
-- Next: Stage 5, citation keys and attachments.
+- Next: continue Stage 5 using current Zotero state and reviews.
 - Collection names and Zotero tags are normalized to lowercase, hyphen-separated lists (spaces and underscores become `-`) without `obsLitNote`; hierarchy is not represented.
 - Zotero collection membership is authoritative when collection data is present; Saver updates `zotero_collections` without collection baselines or conflict reviews. Missing collection data preserves the existing value.
 - New and synchronized literature notes keep `zotero_tags` and `zotero_collections` as lists, using `[]` when empty; missing properties on existing notes are repaired through Obsidian's frontmatter API.
@@ -28,6 +28,13 @@ External or unindexed links cannot be guaranteed to update.
 - The user confirmed the current `3Blue1Brown24WvizIntroGPTtransfrmr` note has `zotero_collections`; no live repair was needed for that property.
 - The verified Companion XPI was installed after backing up the previous XPI. The user reports Zotero 10.0.8; restart Zotero to load and behavior-test the new code.
 - A reviewed batch cancellation cancels before applying, but unexpected apply-time failures can leave partial writes.
+- The user reports no pending reviews after starting both apps. Treat the
+  earlier attachment cleanup as completed unless a check finds a new problem.
+- New-computer setup and configuration recovery are documented in the
+  [Companion README](../README.md#moving-to-a-new-computer).
+- Preservation-property migration and the local archive inventory are
+  implemented. The live scan found no remaining properties in the configured
+  literature-note folder after saving four note records locally.
 - Blockers: notes without a unique active Zotero match remain unresolved.
 
 ## Stages and test gates
@@ -69,8 +76,8 @@ registered installation directory. Collection baselines and their conflict
 reviews have since been removed: supplied Zotero collection data overwrites
 the corresponding note property, while omitted data preserves it. Existing
 missing Zotero list properties are repaired through Obsidian's frontmatter API.
-Attachment-preservation records remain note data and are not collection
-baselines.
+Attachment-preservation records are not collection baselines. Their migration
+out of note frontmatter is tracked in Stage 5.
 
 - [x] Extend the cross-plugin automatic-sync contract and plan validation;
       missing data from an older peer is not an empty collection list.
@@ -104,9 +111,14 @@ baselines.
 
 ### 5. Citation keys and attachments
 
-- [ ] Persist trustworthy attachment identities and paths for associated notes.
-      Old databases and notes without stored attachment history must remain
-      safe to use.
+- [ ] Use current Zotero attachment identities and vault-relative links rather
+      than a permanent attachment-history snapshot or absolute paths in notes.
+      Old databases and notes without stored history must remain safe to use.
+- [x] Stop relying on preservation frontmatter and clean existing properties
+      only after preserving safe handling of differing files, shared references,
+      interrupted work, and existing archives. Keep a machine-local inventory
+      of existing archive information before removing it from notes; do not
+      delete files as cleanup.
 - [ ] Detect direct filename edits, Zotero rename-button changes, and attachment
       moves accompanying citation-key edits. Match by attachment item key, not
       extension or filename; replacement can create a new key.
@@ -117,7 +129,7 @@ baselines.
 - [ ] Journal multi-step work; report partial outcomes and require review when
       history, links, or identities are uncertain.
 - [ ] Test multiple PDFs, meaningful names, collisions, missing files, key
-      changes, missing or stale attachment history, interruption, recovery, and
+      changes, legacy preservation properties, interruption, recovery, and
       preserved note content.
 
 ### 6. Release readiness
@@ -142,8 +154,15 @@ baselines.
 - Should Zotero-owned collection metadata overwrite the corresponding note
   property when supplied? Confirmed. Do not retain collection baselines or
   collection conflict reviews. Preserve missing-data, identity, pause, retry,
-  recovery, link-repair, and attachment-preservation safeguards; attachment
-  records are not collection baselines.
+  recovery, link-repair, and attachment-preservation safeguards.
+- Attachment identities come from Zotero. Do not add a permanent history
+  snapshot to notes or a shared configuration; resolve new mismatches through
+  the existing checks and reviews. Keep user files safe when history is absent.
+- Before removing existing preservation properties, retain their archive
+  information in a machine-local inventory. Do not delete archived files.
+- Shared settings and note references must work across machines and operating
+  systems without absolute paths. Machine-local directory settings and temporary
+  recovery data are distinct from shared configuration.
 - Which dates should note creation and modification properties represent?
   Recommended default: the Obsidian note lifecycle; use separately named
   properties for Zotero dates if needed. (Not yet confirmed.)

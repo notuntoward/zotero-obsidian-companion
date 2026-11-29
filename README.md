@@ -13,6 +13,42 @@ It creates literature notes from Zotero items and shows a non-tag indicator for 
 
 For complete Obsidian and Zotero setup, including citation keys, attachments, ZotMoov, and linked attachment paths, see [Zotero and Obsidian setup](https://github.com/notuntoward/obsidian-perplexity-saver#zotero-and-obsidian-setup) in the Perplexity Saver README.
 
+### Moving to a new computer
+
+1. Sync the Obsidian vault, including its linked attachment files, to the new
+   computer. Zotero data sync transfers attachment items and their keys, but
+   [does not transfer linked files](https://www.zotero.org/support/attaching_files#linked_files).
+   Stored files require Zotero file sync or a separate backup.
+2. Install Zotero 10, sign in to the same Zotero account, and let the library
+   sync. Open the synced vault in Obsidian and enable Perplexity Saver; install
+   and enable the companion in Zotero. Follow the
+   [setup guide](https://github.com/notuntoward/obsidian-perplexity-saver#zotero-and-obsidian-setup)
+   for optional tools and plugin settings.
+3. In Zotero's **Settings -> Advanced -> Files and Folders**, set the linked
+   attachment base directory to the corresponding local folder inside the open
+   vault. Its absolute location can differ on each computer; relative attachment
+   paths and the vault-relative literature notes folder should remain the same.
+   The companion checks the base directory against the open vault and warns if
+   it is outside or cannot be checked.
+4. With both apps running, run **Check all literature notes against Zotero
+   again** in Obsidian and wait for completion. Address any **Zotero reviews**;
+   the absence of the status entry alone does not prove a check ran. Open a
+   representative note and its attachment in both apps.
+
+If a file is missing, first confirm the correct vault is open, vault sync has
+finished, the base directory points to the corresponding folder, and the Zotero
+library has synced. Fix those settings or restore the missing file, then run the
+check again. Review ambiguous or differing files rather than guessing which to
+replace; back up the vault and Zotero data before repairs. Zotero's
+[linked-file troubleshooting](https://www.zotero.org/support/kb/missing_linked_file)
+explains how to correct paths configured on another computer.
+
+Plugin-created preservation archives are local to the computer that created
+them and are not Zotero-synced attachments. They are not required to open
+correctly linked vault files, but may contain an original or snapshot resources;
+keep them until their contents have been reviewed. Do not put Zotero's entire
+data directory in a synced folder.
+
 ## Acknowledgements
 
 This plugin was heavily inspired by [MarkDB-Connect](https://github.com/daeh/zotero-markdb-connect).
@@ -55,7 +91,9 @@ If a response is lost after reconciliation may have changed an item or note, the
 
 On startup and when Zotero's Linked Attachment Base Directory changes, the companion checks it against the open Obsidian vault and retries if Obsidian is unavailable. The connection warning closes when the Saver server becomes available, or after 30 seconds if it remains unavailable. The base directory resolves relative linked-file paths; it does not apply to stored attachments or move files. A directory outside the vault does not necessarily mean every linked file is outside it.
 
-For eligible existing notes, the companion automatically links Zotero to a matching nonempty note attachment, even if the old Zotero file is missing, or copies unmatched Zotero files to unused vault filenames and links them in both apps. Stored originals and their snapshot resources are verified and archived under `obsidian-companion-attachment-archive` in Zotero's data directory, outside its `storage` folder. Saver records the archive and former storage paths in the note and can list them with **List preserved Zotero attachment files**. The original Zotero item goes to Trash and may count against the Zotero storage quota until the Trash is emptied and sync completes; the archive uses local disk space, not Zotero synced storage. Missing originals are not reported as preserved. Remaining resources from a missing original's storage folder are archived and recorded separately as a resource-only archive, after checking other Zotero references. The plugins recheck the plan before changing files. Zotero group-library attachments are not converted to linked files. If the base directory is invalid, automatic attachment reconciliation stops with a persistent warning.
+For eligible existing notes, the companion automatically links Zotero to a matching nonempty note attachment, even if the old Zotero file is missing, or copies unmatched Zotero files to unused vault filenames and links them in both apps. Stored originals and their snapshot resources are verified and archived under `obsidian-companion-attachment-archive` in Zotero's data directory, outside its `storage` folder. The companion keeps archive and former storage paths in its machine-local Zotero preferences, not literature-note frontmatter. After Zotero connects, Saver can list them with **List preserved Zotero attachment files**; its generated report contains machine-specific paths. The original Zotero item goes to Trash and may count against the Zotero storage quota until the Trash is emptied and sync completes; the archive uses local disk space, not Zotero synced storage. Missing originals are not reported as preserved. Remaining resources from a missing original's storage folder are archived and recorded separately as a resource-only archive, after checking other Zotero references. The plugins recheck the plan before changing files. Zotero group-library attachments are not converted to linked files. If the base directory is invalid, automatic attachment reconciliation stops with a persistent warning.
+
+On startup, unless automatic checks are paused, the companion records existing preservation properties locally before Saver removes them from notes directly inside the configured literature-note folder. It checks the saved records and rechecks each note before removal; changed or failed notes are retried. This migration does not delete attachment files. Keep a vault and Zotero profile backup before migrating. An unavailable companion or inventory makes the preserved-files report incomplete.
 
 If multiple Obsidian notes claim the same Zotero item, the companion sends the requested item to Saver for a read-only explanation with links to all matching notes. Saver opens the matching notes side by side and can merge them into the note you keep; Saver requests the item recheck automatically once only one note matches. When a merged note belonged to a different Zotero item and you chose to remove it, the companion moves that item to the Zotero trash and reports the result to Saver. Saver's **Check all literature notes against Zotero again** command makes the companion repeat its startup check without a restart. Bulk note updates still require one unambiguous matching note.
 

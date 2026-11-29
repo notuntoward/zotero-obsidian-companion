@@ -14,6 +14,9 @@ const mocks = vi.hoisted(() => ({
   syncRecovery: vi.fn(),
   backfillLibraryURIs: vi.fn(),
   dismissNotice: vi.fn(),
+  initializePreservation: vi.fn(),
+  migratePreservation: vi.fn(),
+  capturePreservation: vi.fn(),
 }));
 vi.mock("../src/modules/obsidianConnection", () => ({
   isObsidianServerReady: mocks.ready,
@@ -37,6 +40,17 @@ vi.mock("../src/modules/attachmentSyncRecovery", () => ({
 vi.mock("../src/modules/indicatorCleanup", () => ({
   fillMissingLibraryURIs: mocks.backfillLibraryURIs,
 }));
+vi.mock(
+  "../src/modules/preservedAttachmentInventory",
+  async (importOriginal) => ({
+    ...(await importOriginal<
+      typeof import("../src/modules/preservedAttachmentInventory")
+    >()),
+    initializePreservedAttachmentInventory: mocks.initializePreservation,
+    capturePreservedAttachmentSnapshots: mocks.capturePreservation,
+    migratePreservedAttachmentSnapshots: mocks.migratePreservation,
+  }),
+);
 vi.mock("../src/modules/attachmentBaseMonitor", () => ({
   getAttachmentBaseValidationState: () => "valid",
   getValidatedAttachmentBaseDirectory: () =>
@@ -67,6 +81,9 @@ describe("automatic note reconciliation", () => {
     vi.clearAllMocks();
     mocks.syncRecovery.mockResolvedValue(undefined);
     mocks.backfillLibraryURIs.mockResolvedValue(true);
+    mocks.initializePreservation.mockResolvedValue(undefined);
+    mocks.capturePreservation.mockResolvedValue([]);
+    mocks.migratePreservation.mockResolvedValue(0);
     mocks.notice.mockReturnValue(mocks.dismissNotice);
     mocks.attachments.mockReset();
     mocks.attachments.mockReturnValue([]);
@@ -112,10 +129,20 @@ describe("automatic note reconciliation", () => {
       libraryURI: "library",
       citekey: "new",
     });
+
     mocks.post.mockResolvedValue({
       results: [{ citekey: "new", status: "updated" }],
     });
     stopAutoSync();
+  });
+  it("publishes the local inventory before polling reviews and stops if publication fails", async () => {
+    mocks.initializePreservation.mockRejectedValueOnce(
+      new Error("Inventory unavailable"),
+    );
+    await expect(processReviewRequests()).rejects.toThrow(
+      "Inventory unavailable",
+    );
+    expect((globalThis as any).Zotero.HTTP.request).not.toHaveBeenCalled();
   });
   it.each([false, true])(
     "preflights and completes automatic attachment reconciliation without a review (missing source: %s)",
@@ -163,6 +190,12 @@ describe("automatic note reconciliation", () => {
             : { preservedSource: true }),
         },
       ];
+      const preservation = {
+        notePath: "lit/paper.md",
+        itemkey: "ABC",
+        libraryURI: "library",
+        preservedCopies: [{ sourcePath: candidate.attachments[0].sourcePath }],
+      };
       mocks.moveAttachments.mockImplementation(
         async (_item, _candidate, _base, _strategy, onMutation) => {
           onMutation();
@@ -181,11 +214,37 @@ describe("automatic note reconciliation", () => {
           return { moved, linked: [] };
         },
       );
-      mocks.post.mockImplementation(async (request: any) =>
-        request.action === "attachment-auto-prepare"
-          ? { success: true }
-          : { success: true, results: [{ citekey: "new", status: "updated" }] },
-      );
+      mocks.post.mockImplementation(async (request: any) => {
+        if (request.action === "attachment-auto-prepare")
+          return { success: true };
+        if (request.action === "set-preserved-attachment-inventory") {
+          expect(
+            JSON.parse(
+              (globalThis as any).Zotero.Prefs.get(
+                "extensions.test.preservedAttachmentInventory",
+              ),
+            ),
+          ).toEqual([preservation]);
+          expect(
+            JSON.parse(
+              (globalThis as any).Zotero.Prefs.get(
+                "extensions.test.reviewJournal",
+              ),
+            ),
+          ).toHaveLength(1);
+          return { success: true };
+        }
+        return {
+          success: true,
+          results: [
+            {
+              citekey: "new",
+              status: "updated",
+              ...(!missingSource ? { preservation } : {}),
+            },
+          ],
+        };
+      });
       (globalThis as any).Zotero.HTTP.request.mockResolvedValueOnce({
         responseText: JSON.stringify({
           success: true,
@@ -205,7 +264,11 @@ describe("automatic note reconciliation", () => {
       await processReviewRequests();
       expect(
         mocks.post.mock.calls.map(([request]: any[]) => request.action),
-      ).toEqual(["attachment-auto-prepare", "attachment-move-complete"]);
+      ).toEqual([
+        "attachment-auto-prepare",
+        "attachment-move-complete",
+        ...(!missingSource ? ["set-preserved-attachment-inventory"] : []),
+      ]);
       expect(mocks.moveAttachments).toHaveBeenCalledWith(
         item,
         candidate,
@@ -388,7 +451,26 @@ describe("automatic note reconciliation", () => {
         if (request.action === "attachment-repair-complete")
           return lost
             ? { connectionError: true, error: "connection lost" }
-            : { success: true, results: [{ status: "updated" }] };
+            : {
+                success: true,
+                results: [
+                  {
+                    status: "updated",
+                    preservation: {
+                      notePath: "lit/paper.md",
+                      itemkey: "ABC",
+                      libraryURI: "library",
+                      preservedCopies: [
+                        {
+                          sourceKey: "ATT",
+                          sourcePath: moved[0].from,
+                          destinationPath: moved[0].to,
+                        },
+                      ],
+                    },
+                  },
+                ],
+              };
         return { success: true };
       });
       zotero.HTTP.request.mockResolvedValue({
@@ -587,7 +669,7 @@ describe("automatic note reconciliation", () => {
     await processReviewRequests();
     expect(zotero.HTTP.request).toHaveBeenCalledWith(
       "GET",
-      "http://127.0.0.1:27124/lit-note-review-requests?bulk=1",
+      "http://127.0.0.1:27124/lit-note-review-requests?bulk=1&preservation=1",
       { timeout: 5000 },
     );
     expect(mocks.post.mock.calls[0][0].action).toBe("bulk-review-sync");
@@ -2806,6 +2888,82 @@ describe("automatic note reconciliation", () => {
     }
   });
 
+  it.each([true, false])(
+    "retains interrupted repair paths until their inventory is saved (record returned: %s)",
+    async (returned) => {
+      vi.useFakeTimers();
+      try {
+        const { zotero, entry, payload } = startupRecoveryFixture();
+        const paths = [
+          {
+            itemkey: "ATT",
+            sourcePath: "C:\\storage\\paper.pdf",
+            destinationPath: "C:\\vault\\paper.pdf",
+          },
+        ];
+        const interrupted = {
+          ...entry,
+          operation: "attachment-move",
+          repairAttempt: "repair",
+          repairPaths: paths,
+        };
+        const preservation = {
+          notePath: "lit/paper.md",
+          itemkey: entry.itemkey,
+          libraryURI: entry.libraryURI,
+          preservedCopies: [{ ...paths[0], unverified: true }],
+        };
+        zotero.Prefs.set(
+          "extensions.test.reviewJournal",
+          JSON.stringify([interrupted]),
+        );
+        mocks.post.mockImplementation(async (request: any) => {
+          if (request.action === "review-recover")
+            return {
+              success: true,
+              results: [
+                {
+                  status: "skipped",
+                  citekey: "new",
+                  ...(returned ? { preservation } : {}),
+                },
+              ],
+            };
+          if (request.action === "sync")
+            return {
+              success: true,
+              results: [{ status: "skipped", citekey: "new" }],
+            };
+          return { success: true };
+        });
+        startAutoSync();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(mocks.post).toHaveBeenCalledWith({
+          action: "review-recover",
+          data: [payload],
+          automaticAttachmentPaths: paths,
+          repairRecovery: true,
+        });
+        const journal = JSON.parse(
+          zotero.Prefs.get("extensions.test.reviewJournal"),
+        );
+        if (returned) {
+          expect(journal).toEqual([]);
+          expect(
+            JSON.parse(
+              zotero.Prefs.get("extensions.test.preservedAttachmentInventory"),
+            ),
+          ).toEqual([preservation]);
+        } else {
+          expect(journal).toEqual([interrupted]);
+        }
+      } finally {
+        stopAutoSync();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("defers an invalid attachment base without turning it into an interrupted review", async () => {
     vi.useFakeTimers();
     try {
@@ -4257,7 +4415,26 @@ describe("automatic note reconciliation", () => {
             mode: "linked",
           }),
         ]);
-        return { success: true, results: [{ status: "updated" }] };
+        return {
+          success: true,
+          results: [
+            {
+              status: "updated",
+              preservation: {
+                notePath: "lit/paper.md",
+                itemkey: "ABC",
+                libraryURI: "library",
+                preservedCopies: [
+                  {
+                    sourceKey: "ATT",
+                    sourcePath: request.moved[0].archivePath,
+                    destinationPath: destination,
+                  },
+                ],
+              },
+            },
+          ],
+        };
       }
       return { success: true };
     });

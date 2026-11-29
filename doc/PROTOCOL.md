@@ -25,6 +25,14 @@ The Zotero companion posts to `http://127.0.0.1:27124/lit-note`.
 - `{ action: "review-uncertain", itemkey, libraryURI, operation, title?, attachments?, attachmentCheckError?, attachmentPaths? }`
   reports an unknown outcome, current attachment details, and any source or
   destination paths saved before a move. Older journal entries may lack paths.
+- `{ action: "collect-preserved-attachments" }` returns snapshots of legacy
+  preservation properties from notes directly inside the configured literature
+  folder, with note paths and available Zotero identities.
+- `{ action: "set-preserved-attachment-inventory", snapshots }` publishes the
+  companion's machine-local inventory to Saver for this session.
+- `{ action: "remove-preserved-attachments", snapshots }` removes legacy
+  properties only after Saver verifies they were published and rechecks each
+  note's identity and property values. Per-note failures are retryable.
 
 Zotero batches selected items into one request. The companion refreshes the
 non-tag note indicator after creation and reports error results in one alert.
@@ -49,6 +57,16 @@ the count of notes without item keys. The column swaps snapshots atomically and
 persists only identities; cached matches are stale when offline, and missing or
 ambiguous identities remain unknown. `GET /lit-note-identities` returns
 indexed identities, note modification metadata, and Obsidian note paths.
+
+Before removing legacy properties, the companion persists and reads back the
+collected snapshots, then publishes them. It republishes the inventory after
+Saver restarts. Preservation records returned by attachment moves and recovery
+are persisted before acknowledging their journal entries. Unverified records
+from interrupted operations must not be treated as proof that files exist.
+Attachment reviews use `GET /lit-note-review-requests?bulk=1&preservation=1`;
+Saver refuses to offer pending attachment moves to older companions or without
+the published inventory. Neither migration nor inventory collection deletes
+attachment files.
 
 When citation keys differ, the companion sends `citationKeyCheck` with matches
 from accessible Zotero libraries and rechecks it before changing Zotero.

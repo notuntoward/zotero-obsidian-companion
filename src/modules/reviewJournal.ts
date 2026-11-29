@@ -1,3 +1,5 @@
+import { writeDurablePreference } from "./durablePreference";
+
 export interface JournalEntry {
   itemkey: string;
   libraryURI: string;
@@ -89,44 +91,11 @@ export function readReviewJournal(): JournalEntry[] {
 }
 
 export function writeReviewJournal(entries: JournalEntry[]): void {
-  let services = (globalThis as any).Services;
-  if (!services) {
-    try {
-      services = (globalThis as any).ChromeUtils?.importESModule(
-        "resource://gre/modules/Services.sys.mjs",
-      )?.Services;
-    } catch (error) {
-      throw new Error(
-        `Cannot persist the review journal; automatic reviews are stopped: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-  if (typeof services?.prefs?.savePrefFile !== "function")
-    throw new Error(
-      "Cannot persist the review journal; automatic reviews are stopped.",
-    );
-  let previous: unknown;
-  try {
-    previous = Zotero.Prefs.get(preference(), true);
-  } catch (error) {
-    throw new Error(
-      `Cannot persist the review journal; automatic reviews are stopped: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  try {
-    Zotero.Prefs.set(preference(), JSON.stringify(entries), true);
-    services.prefs.savePrefFile(null);
-  } catch (error) {
-    try {
-      Zotero.Prefs.set(preference(), previous ?? "", true);
-      services.prefs.savePrefFile(null);
-    } catch {
-      // Preserve the previous in-memory journal when the preference file cannot be flushed.
-    }
-    throw new Error(
-      `Cannot persist the review journal; automatic reviews are stopped: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
+  writeDurablePreference(
+    preference(),
+    JSON.stringify(entries),
+    "Cannot persist the review journal; automatic reviews are stopped",
+  );
 }
 
 export function sameReview(
