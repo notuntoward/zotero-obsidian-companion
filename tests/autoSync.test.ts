@@ -1141,6 +1141,50 @@ describe("automatic note reconciliation", () => {
     now.mockRestore();
   });
 
+  it("avoids a library-wide citation-key lookup for a verified automatic association", async () => {
+    mocks.payload.mockResolvedValue({
+      automaticAttachments: true,
+      itemkey: "ABC",
+      libraryURI: "library",
+      citekey: "new",
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(10000);
+    try {
+      await syncExistingNotesOnce();
+      now.mockReturnValue(13000);
+      await syncExistingNotesOnce();
+      expect(mocks.post).toHaveBeenCalledOnce();
+      expect(mocks.addCheck).not.toHaveBeenCalled();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("retains citation-key checks for an automatic legacy association", async () => {
+    (globalThis as any).Zotero.HTTP.request.mockResolvedValue({
+      responseText: JSON.stringify({
+        success: true,
+        identities: [{ itemkey: "ABC", citekey: "old" }],
+      }),
+    });
+    mocks.payload.mockResolvedValue({
+      automaticAttachments: true,
+      itemkey: "ABC",
+      libraryURI: "library",
+      citekey: "new",
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(10000);
+    try {
+      await syncExistingNotesOnce();
+      now.mockReturnValue(13000);
+      await syncExistingNotesOnce();
+      expect(mocks.addCheck).toHaveBeenCalledOnce();
+      expect(mocks.post).toHaveBeenCalledOnce();
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("reconciles an independently changed key without relying on a notifier", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(10000);
     await syncExistingNotesOnce();
@@ -1166,10 +1210,10 @@ describe("automatic note reconciliation", () => {
     });
     await syncExistingNotesOnce();
     expect(mocks.post).not.toHaveBeenCalled();
-    now.mockReturnValue(14999);
+    now.mockReturnValue(13499);
     await syncExistingNotesOnce();
     expect(mocks.post).not.toHaveBeenCalled();
-    now.mockReturnValue(15000);
+    now.mockReturnValue(13500);
     await syncExistingNotesOnce();
     expect(mocks.post).toHaveBeenCalledOnce();
     await syncExistingNotesOnce();
@@ -2364,6 +2408,342 @@ describe("automatic note reconciliation", () => {
     );
     return { zotero, entry, item, payload };
   }
+
+  it("reconciles one notified item instead of all 995 notes and preserves reviews", async () => {
+    vi.useFakeTimers();
+    const { startCollectionChangeMonitor, stopCollectionChangeMonitor } =
+      await import("../src/modules/collectionChangeMonitor");
+    try {
+      const { zotero, payload } = startupRecoveryFixture();
+      zotero.Prefs.set("extensions.test.reviewJournal", "[]");
+      const items = Array.from({ length: 995 }, (_, i) => ({
+        id: i + 1,
+        libraryID: 1,
+        key: `ITEM${i}`,
+        isRegularItem: () => true,
+        reload: vi.fn(),
+      }));
+      let changed = false;
+      let applied = false;
+      const serverState: { rescan?: string } = {};
+      let notify: (
+        event: string,
+        type: string,
+        ids: number[],
+      ) => void = () => {};
+      zotero.Notifier = {
+        registerObserver: (observer: { notify: typeof notify }) => {
+          notify = observer.notify;
+          return "batch-observer";
+        },
+        unregisterObserver: vi.fn(),
+      };
+      zotero.Items.get = (id: number) => items[id - 1];
+      zotero.Items.getByLibraryAndKeyAsync.mockImplementation(
+        async (_library: number, key: string) =>
+          items.find((item) => item.key === key),
+      );
+      mocks.payload.mockImplementation(
+        async (item: (typeof items)[number]) => ({
+          ...payload,
+          itemkey: item.key,
+          citekey: item.id === 1 && changed ? "changed" : `key${item.id}`,
+          automaticAttachments: true,
+        }),
+      );
+      zotero.HTTP.request.mockImplementation(
+        async (_method: string, url: string) => ({
+          responseText: JSON.stringify(
+            url.includes("identities")
+              ? {
+                  success: true,
+                  identities: items.map((item) => ({
+                    itemkey: item.key,
+                    libraryURI: "library",
+                    citekey:
+                      item.id === 1 && applied ? "changed" : `key${item.id}`,
+                    notePath: `lit/${item.key}.md`,
+                    modifiedAt: item.id === 1 && applied ? 2 : 1,
+                  })),
+                }
+              : {
+                  success: true,
+                  requests: [],
+                  pending: [{ itemkey: "ITEM1", libraryURI: "library" }],
+                  rescan: serverState.rescan,
+                },
+          ),
+        }),
+      );
+      mocks.post.mockImplementation(async (request: any) => {
+        if (request.action === "sync")
+          return {
+            success: true,
+            results: request.data.map(
+              (entry: { itemkey: string; citekey: string }) => ({
+                citekey: entry.citekey,
+                status:
+                  entry.itemkey === "ITEM0" && changed && !applied
+                    ? "prepared"
+                    : entry.itemkey === "ITEM1"
+                      ? "pending-review"
+                      : "skipped",
+                token: "batch-plan",
+              }),
+            ),
+          };
+        if (request.action === "apply-sync") {
+          applied = true;
+          return {
+            success: true,
+            results: [{ citekey: "changed", status: "updated" }],
+          };
+        }
+        return { success: true };
+      });
+      const syncs = () =>
+        mocks.post.mock.calls
+          .map(([request]) => request)
+          .filter((request) => request.action === "sync");
+      startAutoSync();
+      startCollectionChangeMonitor(requestCollectionRescan);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(syncs()[0].data).toHaveLength(995);
+
+      changed = true;
+      notify("modify", "item", [1]);
+      await vi.advanceTimersByTimeAsync(700);
+      expect(syncs()[1].data).toHaveLength(1);
+      expect(syncs()).toHaveLength(2);
+      expect(syncs()[1].data[0].itemkey).toBe("ITEM0");
+      expect(applied).toBe(true);
+      const starts = mocks.post.mock.calls
+        .map(([request]) => request)
+        .filter((request) => request.action === "initial-review-scan-start");
+      expect(starts[1].preserveExisting).toBe(true);
+
+      serverState.rescan = "manual-full-recheck";
+      await processReviewRequests();
+      await vi.advanceTimersByTimeAsync(1000);
+      const manualItems = syncs()
+        .slice(2)
+        .flatMap((request) => request.data);
+      expect(manualItems).toHaveLength(995);
+      expect(new Set(manualItems.map((entry) => entry.itemkey)).size).toBe(995);
+    } finally {
+      stopCollectionChangeMonitor();
+      stopAutoSync();
+      vi.useRealTimers();
+    }
+  });
+
+  it("rechecks an unchanged snapshot when another note acquires the same item identity", async () => {
+    const zotero = (globalThis as any).Zotero;
+    const identities = [
+      {
+        itemkey: "ABC",
+        libraryURI: "library",
+        citekey: "new",
+        notePath: "lit/first.md",
+        modifiedAt: 1,
+      },
+    ];
+    zotero.HTTP.request.mockImplementation(async () => ({
+      responseText: JSON.stringify({ success: true, identities }),
+    }));
+    mocks.post.mockResolvedValue({
+      success: true,
+      results: [{ citekey: "new", status: "skipped" }],
+    });
+    const now = vi.spyOn(Date, "now").mockReturnValue(10000);
+    try {
+      await syncExistingNotesOnce();
+      now.mockReturnValue(10500);
+      await syncExistingNotesOnce();
+      expect(mocks.post).toHaveBeenCalledTimes(1);
+      identities.push({ ...identities[0], notePath: "lit/duplicate.md" });
+      now.mockReturnValue(11000);
+      await syncExistingNotesOnce();
+      now.mockReturnValue(11500);
+      await syncExistingNotesOnce();
+      expect(mocks.post).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it.each([true, false])(
+    "rechecks an attachment notification even when payload fields do not change (parent available: %s)",
+    async (parentAvailable) => {
+      vi.useFakeTimers();
+      try {
+        const { zotero, item } = startupRecoveryFixture();
+        zotero.Prefs.set("extensions.test.reviewJournal", "[]");
+        zotero.Items.get = (id: number) =>
+          !parentAvailable
+            ? undefined
+            : id === 7
+              ? { parentID: item.id, isRegularItem: () => false }
+              : item;
+        mocks.post.mockImplementation(async (request: any) =>
+          request.action === "sync"
+            ? {
+                success: true,
+                results: [{ citekey: "new", status: "skipped" }],
+              }
+            : { success: true },
+        );
+        startAutoSync();
+        await vi.advanceTimersByTimeAsync(9000);
+        requestCollectionRescan([7]);
+        await vi.advanceTimersByTimeAsync(700);
+        const requests = mocks.post.mock.calls.map(([request]) => request);
+        expect(
+          requests.filter((request) => request.action === "sync"),
+        ).toHaveLength(2);
+        const starts = requests.filter(
+          (request) => request.action === "initial-review-scan-start",
+        );
+        expect(starts[1].preserveExisting).toBe(
+          parentAvailable ? true : undefined,
+        );
+      } finally {
+        stopAutoSync();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("retains item invalidation requested while the old snapshot is being reconciled", async () => {
+    vi.useFakeTimers();
+    try {
+      const { zotero, item } = startupRecoveryFixture();
+      zotero.Prefs.set("extensions.test.reviewJournal", "[]");
+      zotero.Items.get = () => item;
+      let invalidated = false;
+      mocks.post.mockImplementation(async (request: any) => {
+        if (request.action !== "sync") return { success: true };
+        if (!invalidated) {
+          invalidated = true;
+          requestCollectionRescan([item.id]);
+        }
+        return {
+          success: true,
+          results: [{ citekey: "new", status: "skipped" }],
+        };
+      });
+      startAutoSync();
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(
+        mocks.post.mock.calls.filter(([request]) => request.action === "sync"),
+      ).toHaveLength(2);
+    } finally {
+      stopAutoSync();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])(
+    "applies a notified citekey change within 700 ms after the last change (attachment changes: %s)",
+    async (attachmentChanges) => {
+      vi.useFakeTimers();
+      const { startCollectionChangeMonitor, stopCollectionChangeMonitor } =
+        await import("../src/modules/collectionChangeMonitor");
+      try {
+        const { zotero, payload } = startupRecoveryFixture();
+        zotero.Prefs.set("extensions.test.reviewJournal", "[]");
+        let current = { ...payload, automaticAttachments: true };
+        let noteKey = current.citekey;
+        let notify: (event: string, type: string) => void = () => {};
+        zotero.Notifier = {
+          registerObserver: (observer: { notify: typeof notify }) => {
+            notify = observer.notify;
+            return "latency-observer";
+          },
+          unregisterObserver: vi.fn(),
+        };
+        mocks.payload.mockImplementation(async () => current);
+        zotero.HTTP.request.mockImplementation(
+          async (_method: string, url: string) => ({
+            responseText: JSON.stringify(
+              url.includes("identities")
+                ? {
+                    success: true,
+                    identities: [
+                      {
+                        itemkey: "ABC",
+                        libraryURI: "library",
+                        citekey: noteKey,
+                      },
+                    ],
+                  }
+                : { success: true, requests: [], pending: [] },
+            ),
+          }),
+        );
+        const applied: Array<{ at: number; attachmentPath?: string }> = [];
+        mocks.post.mockImplementation(async (request: any) => {
+          if (request.action === "sync")
+            return {
+              success: true,
+              results: [
+                {
+                  citekey: current.citekey,
+                  status: noteKey === current.citekey ? "skipped" : "prepared",
+                  token: "latency-plan",
+                },
+              ],
+            };
+          if (request.action === "apply-sync") {
+            noteKey = request.data[0].citekey;
+            applied.push({
+              at: Date.now(),
+              attachmentPath: request.data[0].attachments[0].path,
+            });
+            return {
+              success: true,
+              results: [{ citekey: noteKey, status: "updated" }],
+            };
+          }
+          return { success: true };
+        });
+        startAutoSync();
+        startCollectionChangeMonitor(requestCollectionRescan);
+        await vi.advanceTimersByTimeAsync(9000);
+        expect(applied).toEqual([]);
+        current = { ...current, citekey: "changed" };
+        let changedAt = Date.now();
+        notify("modify", "item");
+        await vi.advanceTimersByTimeAsync(400);
+        expect(applied).toEqual([]);
+        if (attachmentChanges) {
+          current = {
+            ...current,
+            attachments: [
+              { ...current.attachments[0], path: "C:\\storage\\changed.pdf" },
+            ],
+          };
+          changedAt = Date.now();
+          notify("modify", "item");
+          await vi.advanceTimersByTimeAsync(599);
+        } else {
+          await vi.advanceTimersByTimeAsync(199);
+        }
+        expect(applied).toEqual([]);
+        await vi.advanceTimersByTimeAsync(101);
+        expect(noteKey).toBe("changed");
+        expect(applied).toHaveLength(1);
+        expect(applied[0].at - changedAt).toBeLessThanOrEqual(700);
+        expect(applied[0].attachmentPath).toBe(current.attachments[0].path);
+        expect(mocks.addCheck).not.toHaveBeenCalled();
+      } finally {
+        stopCollectionChangeMonitor();
+        stopAutoSync();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("re-reads changed collections after reconnecting during an in-session rescan", async () => {
     vi.useFakeTimers();
     try {

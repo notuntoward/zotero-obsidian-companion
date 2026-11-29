@@ -10,7 +10,11 @@ describe("Zotero change monitor", () => {
 
   it("coalesces membership, rename, and deletion events into one rescan", async () => {
     vi.useFakeTimers();
-    let notify: (event: string, type: string) => void = () => {};
+    let notify: (
+      event: string,
+      type: string,
+      ids?: number[],
+    ) => void = () => {};
     const registerObserver = vi.fn((observer: { notify: typeof notify }) => {
       notify = observer.notify;
       return "observer-id";
@@ -33,17 +37,20 @@ describe("Zotero change monitor", () => {
       "zotero-obsidian-changes",
     );
     notify("add", "collection-item");
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(10);
     notify("modify", "collection");
-    await vi.advanceTimersByTimeAsync(500);
-    notify("modify", "item");
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(10);
+    notify("modify", "item", [4, 5]);
+    await vi.advanceTimersByTimeAsync(10);
+    notify("modify", "item", [5, 6]);
+    await vi.advanceTimersByTimeAsync(10);
     notify("delete", "collection");
-    await vi.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(99);
 
     expect(onChange).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith([4, 5, 6]);
   });
 
   it("ignores unrelated events and cancels pending work on shutdown", async () => {

@@ -91,8 +91,23 @@ note is missing either property, Saver repairs it through Obsidian's frontmatter
 API, using `[]` when no value is available. A canceled or otherwise
 unapproved operation must not mutate the note.
 
-The automatic path waits for stable snapshots and retries when Obsidian becomes
-available. Payloads identify the Zotero library by name and attachments by item
+The automatic path debounces notifications for 100 ms and requires unchanged
+item/attachment snapshots for 500 ms. Snapshot retries use that deadline;
+offline and failed-operation retries retain their 3-second interval. Verified
+automatic library/item associations do not enumerate Zotero libraries for an
+Obsidian-key choice they will not offer; manual choices and legacy associations
+still use `citationKeyCheck`. Prepared plans are revalidated before applying.
+The automatic path retries when Obsidian becomes available.
+In-session item and collection rescans use `preserveExisting: true` on
+`initial-review-scan-start`; they retain existing reviews and skip resending
+unchanged inputs after reading fresh note metadata and Zotero payloads.
+Native item IDs invalidate the affected regular item, including the parent of
+an attachment whose serialized fields are unchanged. Unresolved or deleted
+items force a full scan. Changes to indexed note associations also force
+reconciliation, including newly duplicated item identities. Startup, manual
+rescans, and changed Obsidian sessions still perform full rechecks; attachment
+verification and prepared plans are never reused as write authorization.
+Payloads identify the Zotero library by name and attachments by item
 key. When the companion's key-choice workflow changes a citekey in Zotero,
 `zoteroChanges` records the prior key and only file moves verified by the same
 attachment item key; preserve it when revalidating and applying the one-use plan.

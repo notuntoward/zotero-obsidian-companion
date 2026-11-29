@@ -38,21 +38,28 @@ declare const Zotero: any;
 declare const addon: any;
 
 const blocked = new Map<string, string>();
-const deferred = new Map<string, { payload: string; citekey: string }>();
+const deferred = new Map<
+  string,
+  { payload: string; citekey: string; associations: string }
+>();
 const observed = new Map<string, { snapshot: string; since: number }>();
 const pendingBlocked = new Map<string, string>();
-const SETTLE_MS = 2000;
+const changedIdentities = new Set<string>();
+const SETTLE_MS = 500;
+let snapshotRetryAt = 0;
 let lastWarning = "";
 let lastReport = "";
 let timer: ReturnType<typeof setTimeout> | undefined;
 let running = false;
 let collectionRescanPending = false;
+let collectionRescanFull = false;
 let collectionStateDirty = false;
 let scanId = "";
 let scanStarted = false;
 let scanWorkDone = false;
 let scanPaused = false;
 let scanManual = false;
+let scanPreserveExisting = false;
 let allowReviewsBeforeScan = false;
 let dismissSyncNotice: (() => void) | undefined;
 let scanComplete = false;
@@ -429,6 +436,7 @@ export async function syncExistingNotesOnce(
   sessionScan = false,
   refreshItems = false,
 ): Promise<boolean> {
+  snapshotRetryAt = 0;
   if (!addon.data.alive) return false;
   readReviewJournal();
   if (!(await isObsidianServerReady())) return false;
@@ -438,6 +446,13 @@ export async function syncExistingNotesOnce(
   }
   let complete = true;
   const identities = await getNoteIdentities();
+  const associations = new Map<string, string[]>();
+  for (const identity of identities) {
+    const paths = associations.get(identity.itemkey) || [];
+    paths.push(JSON.stringify([identity.libraryURI, identity.notePath]));
+    associations.set(identity.itemkey, paths);
+  }
+  for (const paths of associations.values()) paths.sort();
   const libraries = Zotero.Libraries.getAll().filter(
     (library: any) =>
       library.libraryType === "user" || library.libraryType === "group",
@@ -545,31 +560,42 @@ export async function syncExistingNotesOnce(
     }
     if (seenIdentities.has(resolvedId)) continue;
     seenIdentities.add(resolvedId);
-    const snapshot = JSON.stringify({ identity, payload });
+    const associatedNotes = associations.get(identity.itemkey);
+    const snapshot = JSON.stringify({
+      identity,
+      payload,
+      associations: associatedNotes,
+    });
     const retained = deferred.get(id);
     if (
       retained?.payload === JSON.stringify(payload) &&
-      retained.citekey === identity.citekey
+      retained.citekey === identity.citekey &&
+      retained.associations === JSON.stringify(associatedNotes)
     )
       continue;
     deferred.delete(id);
     if (blocked.get(id) === snapshot) continue;
     blocked.delete(id);
-    const previous = observed.get(id);
+    let previous = observed.get(id);
     if (!previous || previous.snapshot !== snapshot) {
-      observed.set(id, { snapshot, since: Date.now() });
-      complete = false;
-      continue;
+      previous = { snapshot, since: Date.now() };
+      observed.set(id, previous);
     }
     if (Date.now() - previous.since < SETTLE_MS) {
+      snapshotRetryAt = Math.max(snapshotRetryAt, previous.since + SETTLE_MS);
       complete = false;
       continue;
     }
     try {
-      await addCitationKeyCheck(candidates[0], payload, identity);
+      if (
+        !payload.automaticAttachments ||
+        !identity.libraryURI ||
+        identity.libraryURI !== payload.libraryURI
+      )
+        await addCitationKeyCheck(candidates[0], payload, identity);
     } catch (error) {
       warn(
-        `Could not check the Obsidian citation key for ${identity.itemkey}: ${error instanceof Error ? error.message : String(error)}`,
+        `Could not validate the Obsidian citation-key choice for ${identity.itemkey}: ${error instanceof Error ? error.message : String(error)}`,
       );
       scanIssue = `Could not check the Obsidian citation key for ${identity.itemkey}.`;
       complete = false;
@@ -724,10 +750,14 @@ export async function syncExistingNotesOnce(
       }
       if (entry.deferUntilChanged) {
         const current = await getSyncPayload(items[i]);
-        const identity = JSON.parse(snapshots[i]).identity as NoteIdentity;
+        const snapshot = JSON.parse(snapshots[i]) as {
+          identity: NoteIdentity;
+          associations: string[];
+        };
         const value = {
           payload: JSON.stringify(current),
-          citekey: identity.citekey,
+          citekey: snapshot.identity.citekey,
+          associations: JSON.stringify(snapshot.associations),
         };
         deferred.set(identifiers[i], value);
         deferred.set(`${current.libraryURI}:${current.itemkey}`, {
@@ -1815,13 +1845,16 @@ async function run(): Promise<void> {
     return;
   }
   running = true;
+  let retryDelay = 3000;
   try {
     if (!(await isObsidianServerReady())) return;
     if (!scanStarted) {
       await scanBoundary({
         action: "initial-review-scan-start",
         scanId,
-        ...(scanPaused && !scanManual ? { preserveExisting: true } : {}),
+        ...((scanPaused && !scanManual) || scanPreserveExisting
+          ? { preserveExisting: true }
+          : {}),
       });
       scanStarted = true;
     }
@@ -1855,6 +1888,8 @@ async function run(): Promise<void> {
           : await syncExistingNotesOnce(true, collectionStateDirty);
       if (!scanWorkDone) {
         if (scanIssue) throw new Error(scanIssue);
+        if (snapshotRetryAt)
+          retryDelay = Math.max(0, snapshotRetryAt - Date.now());
         return;
       }
       try {
@@ -1917,12 +1952,22 @@ async function run(): Promise<void> {
     running = false;
     if (collectionRescanPending) {
       collectionRescanPending = false;
-      restartScan(0);
-    } else if (!scanComplete) schedule(3000);
+      restartScan(
+        0,
+        false,
+        !collectionRescanFull && (scanComplete || scanPreserveExisting),
+      );
+      collectionRescanFull = false;
+    } else if (!scanComplete) schedule(retryDelay);
   }
 }
 
-function restartScan(delay: number, manual = false): void {
+function restartScan(
+  delay: number,
+  manual = false,
+  preserveExisting = false,
+): void {
+  scanPreserveExisting = preserveExisting && !manual && !scanSessionMismatch;
   allowReviewsBeforeScan = scanStarted && !scanSessionMismatch;
   scanId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   scanStarted = false;
@@ -1934,10 +1979,19 @@ function restartScan(delay: number, manual = false): void {
   libraryURIsBackfilled = false;
   scannedIdentities.clear();
   reportedUncertain.clear();
-  // A full recheck starts with Obsidian's review list cleared, so items it already reported must be sent again.
-  blocked.clear();
-  pendingBlocked.clear();
-  deferred.clear();
+  for (const id of changedIdentities) {
+    blocked.delete(id);
+    pendingBlocked.delete(id);
+    deferred.delete(id);
+    observed.delete(id);
+  }
+  changedIdentities.clear();
+  if (!scanPreserveExisting) {
+    // A full recheck clears Obsidian's reviews, so previously reported items must be sent again.
+    blocked.clear();
+    pendingBlocked.clear();
+    deferred.clear();
+  }
   schedule(delay);
 }
 
@@ -1947,14 +2001,35 @@ export function startAutoSync(): void {
   reviewPolling = true;
 }
 
-export function requestCollectionRescan(): void {
+export function requestCollectionRescan(changedItemIDs: number[] = []): void {
   if (!addon.data.alive) return;
   collectionStateDirty = true;
+  for (const itemID of changedItemIDs) {
+    let item = Zotero.Items.get(itemID);
+    if (item && !item.isRegularItem())
+      item = item.parentID ? Zotero.Items.get(item.parentID) : undefined;
+    if (!item || item.deleted) {
+      Zotero.debug(
+        "[Obsidian sync] Refreshing all notes because a notified item could not be resolved.",
+      );
+      collectionRescanFull = true;
+      break;
+    }
+    for (const uri of [Zotero.URI.getLibraryURI(item.libraryID), "legacy"]) {
+      const id = `${uri}:${item.key}`;
+      changedIdentities.add(id);
+    }
+  }
   if (running) {
     collectionRescanPending = true;
     return;
   }
-  restartScan(0);
+  restartScan(
+    0,
+    false,
+    !collectionRescanFull && (scanComplete || scanPreserveExisting),
+  );
+  collectionRescanFull = false;
 }
 
 export function stopAutoSync(): void {
@@ -1967,12 +2042,14 @@ export function stopAutoSync(): void {
   timer = undefined;
   scanId = "";
   collectionRescanPending = false;
+  collectionRescanFull = false;
   collectionStateDirty = false;
   lastObsidianSession = "";
   scanStarted = false;
   scanWorkDone = false;
   scanPaused = false;
   scanManual = false;
+  scanPreserveExisting = false;
   allowReviewsBeforeScan = false;
   scanComplete = false;
   scanSessionMismatch = false;
@@ -1986,7 +2063,9 @@ export function stopAutoSync(): void {
   blocked.clear();
   pendingBlocked.clear();
   deferred.clear();
+  changedIdentities.clear();
   observed.clear();
+  snapshotRetryAt = 0;
   warnedUncertain.clear();
   uncertainReportErrors.clear();
   uncertainTitleErrors.clear();

@@ -185,6 +185,21 @@ out of note frontmatter is tracked in Stage 5.
   within each reconciliation, and scan sharing references once for all
   duplicate candidates. Do not retain verification caches across operations;
   revalidate cleanup targets before writes and files after byte comparison.
+- Keep live reconciliation responsive: debounce notifications for 100 ms,
+  require item/attachment snapshots to remain unchanged for 500 ms, and retry
+  at that deadline instead of waiting for the 3-second offline retry interval.
+  Verified automatic library/item associations follow Zotero's key without a
+  library-wide lookup of the old Obsidian key. Manual choices and legacy
+  identities retain citation-key checks; prepared plans remain revalidated.
+- In-session notifications must not clear existing reviews or resend every
+  unchanged note to Saver. Compare fresh indexed note metadata and current
+  Zotero payloads against the session's prior unchanged-input decisions.
+  Native item notifications invalidate the owning regular item's decision,
+  including attachment changes with otherwise identical payload fields;
+  unresolved or deleted items fall back to a full recheck. Note association
+  changes also invalidate decisions, so new duplicates cannot bypass checks.
+  Startup, manual scans, and Obsidian-session changes still run full scans.
+  File verification and prepared-plan revalidation remain operation-local.
 - Before removing existing preservation properties, retain their archive
   information in a machine-local inventory. Do not delete archived files.
 - Shared settings and note references must work across machines and operating
