@@ -18,9 +18,9 @@ External or unindexed links cannot be guaranteed to update.
 
 ## Current state and next step
 
-- Stage: Stage 4 in-session collection changes are implemented and covered by
-  focused tests; live Zotero behavior still needs testing.
-- Next: continue Stage 5 using current Zotero state and reviews.
+- Stage: Stage 5 citation-key and attachment reconciliation is implemented and
+  covered by focused tests; live Zotero behavior still needs testing.
+- Next: complete Stage 6 manual behavior checks.
 - Collection names and Zotero tags are normalized to lowercase, hyphen-separated lists (spaces and underscores become `-`) without `obsLitNote`; hierarchy is not represented.
 - Zotero collection membership is authoritative when collection data is present; Saver updates `zotero_collections` without collection baselines or conflict reviews. Missing collection data preserves the existing value.
 - New and synchronized literature notes keep `zotero_tags` and `zotero_collections` as lists, using `[]` when empty; missing properties on existing notes are repaired through Obsidian's frontmatter API.
@@ -111,7 +111,7 @@ out of note frontmatter is tracked in Stage 5.
 
 ### 5. Citation keys and attachments
 
-- [ ] Use current Zotero attachment identities and vault-relative links rather
+- [x] Use current Zotero attachment identities and vault-relative links rather
       than a permanent attachment-history snapshot or absolute paths in notes.
       Old databases and notes without stored history must remain safe to use.
 - [x] Stop relying on preservation frontmatter and clean existing properties
@@ -119,16 +119,29 @@ out of note frontmatter is tracked in Stage 5.
       interrupted work, and existing archives. Keep a machine-local inventory
       of existing archive information before removing it from notes; do not
       delete files as cleanup.
-- [ ] Detect direct filename edits, Zotero rename-button changes, and attachment
+- [x] Detect direct filename edits, Zotero rename-button changes, and attachment
       moves accompanying citation-key edits. Match by attachment item key, not
-      extension or filename; replacement can create a new key.
-- [ ] Show Zotero changes already made separately from proposed note repairs.
+      extension or filename, except for the missing generated-key filename case
+      below; replacement can create a new key.
+- [x] Show Zotero changes already made separately from proposed note repairs.
       Do not silently consolidate files or infer ambiguous moves.
-- [ ] Detect citation-key changes from either Zotero's field or Regen Citation
-      Key, reusing existing key-choice and note-rename reviews.
-- [ ] Journal multi-step work; report partial outcomes and require review when
+- [x] When both applications already link to the same non-empty attachment,
+      automatically remove extra Obsidian attachment links to missing or
+      zero-byte targets. Recheck targets before writing; remove links only,
+      never files. These cleanup-only differences do not require review.
+- [x] Automatically follow citation-key changes from Zotero's field or Regen
+      Citation Key for a uniquely associated library/item: update the note's
+      citekey, filename, and managed attachments without key-choice, rename,
+      or marker-adoption reviews. Preserve personal content and metadata.
+      Retarget body/page links using verified attachment-item moves; without
+      move history, a missing old-key filename may follow a unique current
+      attachment named with the new key and identical extension. Check that
+      the old target is still missing or empty before writing. Do not delete
+      files, guess arbitrary attachment names, or bypass identity/collision
+      checks. Interrupted automatic updates use the same rules.
+- [x] Journal multi-step work; report partial outcomes and require review when
       history, links, or identities are uncertain.
-- [ ] Test multiple PDFs, meaningful names, collisions, missing files, key
+- [x] Test multiple PDFs, meaningful names, collisions, missing files, key
       changes, legacy preservation properties, interruption, recovery, and
       preserved note content.
 
@@ -158,6 +171,20 @@ out of note frontmatter is tracked in Stage 5.
 - Attachment identities come from Zotero. Do not add a permanent history
   snapshot to notes or a shared configuration; resolve new mismatches through
   the existing checks and reviews. Keep user files safe when history is absent.
+- Do not pair unmatched note and Zotero attachments by filename or extension
+  alone. Without a verified attachment item-key match, show the difference for
+  review rather than automatically repairing the note link, except for the
+  missing generated-key filename case specified in Stage 5.
+- Confirmed exception: when both applications already link to the same
+  verified non-empty file, trust that shared attachment and remove extra
+  Obsidian attachment links whose targets are missing or zero-byte. Preserve
+  non-empty extras and require the existing review for other mismatches.
+  Unrelated missing indexed targets must not block consolidation; the actual
+  duplicate, survivor, and Zotero files still require strict verification.
+- Reuse Obsidian's cached references and link resolution, deduplicate checks
+  within each reconciliation, and scan sharing references once for all
+  duplicate candidates. Do not retain verification caches across operations;
+  revalidate cleanup targets before writes and files after byte comparison.
 - Before removing existing preservation properties, retain their archive
   information in a machine-local inventory. Do not delete archived files.
 - Shared settings and note references must work across machines and operating

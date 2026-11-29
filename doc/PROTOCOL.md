@@ -68,9 +68,11 @@ Saver refuses to offer pending attachment moves to older companions or without
 the published inventory. Neither migration nor inventory collection deletes
 attachment files.
 
-When citation keys differ, the companion sends `citationKeyCheck` with matches
-from accessible Zotero libraries and rechecks it before changing Zotero.
-Lookup failures stop the update.
+Manual citation-key choices use `citationKeyCheck` with matches from accessible
+Zotero libraries, rechecked before changing Zotero. Lookup failures stop that
+operation. Automatic sync payloads (`automaticAttachments: true`) follow the
+current Zotero citekey for a uniquely associated library/item without requiring
+a key choice or rename confirmation; they do not change Zotero's citekey.
 
 ## Collections and automatic reconciliation
 
@@ -91,11 +93,22 @@ unapproved operation must not mutate the note.
 
 The automatic path waits for stable snapshots and retries when Obsidian becomes
 available. Payloads identify the Zotero library by name and attachments by item
-key. After changing a citekey in Zotero, `zoteroChanges` records the prior key
-and only file moves verified by the same attachment item key; preserve it when
-revalidating and applying the one-use plan.
+key. When the companion's key-choice workflow changes a citekey in Zotero,
+`zoteroChanges` records the prior key and only file moves verified by the same
+attachment item key; preserve it when revalidating and applying the one-use plan.
+Direct Zotero edits need not supply this history. Saver still automatically
+updates the associated note's citekey, filename, and managed attachment links.
+Body/page links follow verified moves, or a missing old-key generated filename
+with a unique current new-key attachment of the same extension. Ambiguous
+matches, occupied note destinations, and identity changes remain blockers;
+automatic updates do not delete attachment files.
 
 Automatic checks can be paused; recovery and manual checks must remain
 available. Paused scan starts preserve existing reviews and finish with
 `paused`. Keep the automatic-attachment journal when recovery returns
 `automaticRecoveryPending` until the recovered plan has been durably handed off.
+Zotero item add, modify, delete, trash, and restore notifications trigger a
+debounced rescan, including direct citation-key and attachment changes. Note
+links do not store attachment history; unmatched links require review and are
+not paired automatically by filename or extension, except for the missing
+old-key generated filename case described above.

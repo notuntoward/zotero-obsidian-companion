@@ -7,10 +7,16 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let onChange: (() => void) | undefined;
 
 function scheduleChange(event: string, type: string): void {
+  const supportedEvent = [
+    "add",
+    "modify",
+    "delete",
+    "trash",
+    "restore",
+  ].includes(event);
   if (
-    type !== "collection-item" &&
-    (type !== "collection" ||
-      !["add", "modify", "delete", "trash", "restore"].includes(event))
+    !supportedEvent ||
+    (type !== "collection-item" && type !== "collection" && type !== "item")
   )
     return;
 
@@ -28,8 +34,8 @@ export function startCollectionChangeMonitor(callback: () => void): void {
     {
       notify: (event: string, type: string) => scheduleChange(event, type),
     },
-    ["collection", "collection-item"],
-    "zotero-obsidian-collections",
+    ["collection", "collection-item", "item"],
+    "zotero-obsidian-changes",
   );
 }
 

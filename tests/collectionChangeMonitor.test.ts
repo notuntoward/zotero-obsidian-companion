@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-describe("collection change monitor", () => {
+describe("Zotero change monitor", () => {
   afterEach(async () => {
     const { stopCollectionChangeMonitor } =
       await import("../src/modules/collectionChangeMonitor");
@@ -11,13 +11,14 @@ describe("collection change monitor", () => {
   it("coalesces membership, rename, and deletion events into one rescan", async () => {
     vi.useFakeTimers();
     let notify: (event: string, type: string) => void = () => {};
+    const registerObserver = vi.fn((observer: { notify: typeof notify }) => {
+      notify = observer.notify;
+      return "observer-id";
+    });
     const unregisterObserver = vi.fn();
     (globalThis as any).Zotero = {
       Notifier: {
-        registerObserver: vi.fn((observer: { notify: typeof notify }) => {
-          notify = observer.notify;
-          return "observer-id";
-        }),
+        registerObserver,
         unregisterObserver,
       },
     };
@@ -26,9 +27,16 @@ describe("collection change monitor", () => {
       await import("../src/modules/collectionChangeMonitor");
 
     startCollectionChangeMonitor(onChange);
+    expect(registerObserver).toHaveBeenCalledWith(
+      expect.anything(),
+      ["collection", "collection-item", "item"],
+      "zotero-obsidian-changes",
+    );
     notify("add", "collection-item");
     await vi.advanceTimersByTimeAsync(500);
     notify("modify", "collection");
+    await vi.advanceTimersByTimeAsync(500);
+    notify("modify", "item");
     await vi.advanceTimersByTimeAsync(500);
     notify("delete", "collection");
     await vi.advanceTimersByTimeAsync(999);
@@ -56,7 +64,7 @@ describe("collection change monitor", () => {
       await import("../src/modules/collectionChangeMonitor");
 
     startCollectionChangeMonitor(onChange);
-    notify("modify", "item");
+    notify("modify", "search");
     notify("modify", "collection");
     stopCollectionChangeMonitor();
     await vi.advanceTimersByTimeAsync(1500);
