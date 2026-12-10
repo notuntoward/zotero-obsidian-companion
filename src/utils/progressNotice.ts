@@ -197,13 +197,34 @@ type NoticeOptions = {
   type?: "success" | "fail";
   headline?: string;
   timeoutMs?: number;
+  /** Skip the notice unless Zotero is visible and focused. */
+  onlyWhenZoteroActive?: boolean;
 };
+
+declare const Services: any;
+
+/**
+ * Zotero's ProgressWindow opens as a dependent dialog of the main window, and
+ * on Windows showing it restores a minimized main window. Informational
+ * notices from background work must not do that.
+ */
+export function isZoteroWindowActive(): boolean {
+  const win = Zotero.getMainWindow?.();
+  if (!win || win.closed) return false;
+  const minimized = win.STATE_MINIMIZED ?? 2;
+  if (win.windowState === minimized) return false;
+  const focus = typeof Services === "undefined" ? undefined : Services?.focus;
+  if (focus && "activeWindow" in focus && !focus.activeWindow) return false;
+  return true;
+}
 
 export function showDismissibleNotice(
   message: string,
   options: NoticeOptions = {},
 ): (() => void) | undefined {
   try {
+    if (options.onlyWhenZoteroActive && !isZoteroWindowActive())
+      return undefined;
     const ProgressWindow = addon?.data?.ztoolkit?.ProgressWindow;
     if (!ProgressWindow) return undefined;
     const pw = new ProgressWindow(

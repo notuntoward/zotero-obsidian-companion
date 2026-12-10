@@ -1912,7 +1912,9 @@ async function run(): Promise<void> {
       collectionStateDirty = false;
     dismissSyncNotice?.();
     if (!scanPaused)
-      dismissSyncNotice = showDismissibleNotice(getString("startup-finish"));
+      dismissSyncNotice = showDismissibleNotice(getString("startup-finish"), {
+        onlyWhenZoteroActive: true,
+      });
     lastWarning = "";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

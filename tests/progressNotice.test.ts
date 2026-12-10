@@ -288,6 +288,59 @@ describe("progressNotice", () => {
       expect(notice.startCloseTimer).toHaveBeenCalledWith(3000);
     });
 
+    it("skips a background notice so a minimized Zotero window is not restored", () => {
+      const ProgressWindow = vi.fn();
+      (globalThis as any).addon.data.ztoolkit.ProgressWindow = ProgressWindow;
+      (globalThis as any).Zotero.getMainWindow = () => ({
+        windowState: 2,
+        STATE_MINIMIZED: 2,
+      });
+
+      expect(
+        showDismissibleNotice("Ready", { onlyWhenZoteroActive: true }),
+      ).toBeUndefined();
+      expect(ProgressWindow).not.toHaveBeenCalled();
+    });
+
+    it("skips a background notice while another application is active", () => {
+      const ProgressWindow = vi.fn();
+      (globalThis as any).addon.data.ztoolkit.ProgressWindow = ProgressWindow;
+      (globalThis as any).Zotero.getMainWindow = () => ({
+        windowState: 1,
+        STATE_MINIMIZED: 2,
+      });
+      (globalThis as any).Services = { focus: { activeWindow: null } };
+      try {
+        showDismissibleNotice("Ready", { onlyWhenZoteroActive: true });
+      } finally {
+        delete (globalThis as any).Services;
+      }
+      expect(ProgressWindow).not.toHaveBeenCalled();
+    });
+
+    it("shows a background notice when Zotero is the active application", () => {
+      const notice = {
+        createLine: vi.fn().mockReturnThis(),
+        show: vi.fn(),
+        startCloseTimer: vi.fn(),
+        lines: [{}],
+      };
+      (globalThis as any).addon.data.ztoolkit.ProgressWindow = vi.fn(
+        function () {
+          return notice;
+        },
+      );
+      const win = { windowState: 1, STATE_MINIMIZED: 2 };
+      (globalThis as any).Zotero.getMainWindow = () => win;
+      (globalThis as any).Services = { focus: { activeWindow: win } };
+      try {
+        showDismissibleNotice("Ready", { onlyWhenZoteroActive: true });
+      } finally {
+        delete (globalThis as any).Services;
+      }
+      expect(notice.show).toHaveBeenCalledWith(-1);
+    });
+
     it("does not start a native close timer for a manually timed notice", () => {
       const notice = {
         createLine: vi.fn().mockReturnThis(),

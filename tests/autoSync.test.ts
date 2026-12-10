@@ -4016,11 +4016,13 @@ describe("automatic note reconciliation", () => {
       );
       expect(mocks.notice).not.toHaveBeenCalledWith(
         "Zotero Obsidian Companion is ready",
+        expect.anything(),
       );
       await vi.advanceTimersByTimeAsync(15000);
       expect(mocks.dismissNotice).toHaveBeenCalled();
       expect(mocks.notice).toHaveBeenLastCalledWith(
         "Zotero Obsidian Companion is ready",
+        { onlyWhenZoteroActive: true },
       );
       const end = mocks.post.mock.calls.findIndex(
         ([request]) =>
