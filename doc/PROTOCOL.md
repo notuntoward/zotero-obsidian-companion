@@ -98,6 +98,14 @@ automatic library/item associations do not enumerate Zotero libraries for an
 Obsidian-key choice they will not offer; manual choices and legacy associations
 still use `citationKeyCheck`. Prepared plans are revalidated before applying.
 The automatic path retries when Obsidian becomes available.
+Changed-item notifications prioritize their verified library/item identities before
+the broad scan and library-URI backfill. The priority pass still builds the full
+association index, checks for duplicates, observes the settling window, and
+revalidates prepared plans. A new notification interrupts the scan before its
+next item or batch; an already-running apply finishes and is revalidated. An
+ongoing citation-key update may show a neutral progress notice while Zotero is
+active; blocked, offline, and finished work does not retain that notice.
+
 In-session item and collection rescans use `preserveExisting: true` on
 `initial-review-scan-start`; they retain existing reviews and skip resending
 unchanged inputs after reading fresh note metadata and Zotero payloads.
@@ -111,12 +119,26 @@ Payloads identify the Zotero library by name and attachments by item
 key. When the companion's key-choice workflow changes a citekey in Zotero,
 `zoteroChanges` records the prior key and only file moves verified by the same
 attachment item key; preserve it when revalidating and applying the one-use plan.
-Direct Zotero edits need not supply this history. Saver still automatically
-updates the associated note's citekey, filename, and managed attachment links.
-Body/page links follow verified moves, or a missing old-key generated filename
-with a unique current new-key attachment of the same extension. Ambiguous
-matches, occupied note destinations, and identity changes remain blockers;
-automatic updates do not delete attachment files.
+For direct Zotero edits the companion also records a durable machine-local
+baseline for uniquely associated items, keyed by library/item and attachment
+item key. It sends `zoteroChanges` with the prior citekey and verified path
+moves, retaining that baseline through offline periods, restarts, settling,
+reviews, ordinary skipped results, and errors, including partial repairs. It
+advances only after a fresh matching Zotero snapshot and either a complete
+`updated` response or a `skipped` response with the explicit boolean
+`attachmentRenameLinksChecked: true`. Saver sends that boolean only after it has
+checked for remaining old attachment-rename links. Cancellation, unconfirmed
+skips, and stale snapshots do not acknowledge the history.
+When no baseline exists, it does not invent moves; a first baseline can be
+captured when the note and Zotero citekeys already match. If Zotero changed
+before this companion had a baseline, its earlier paths cannot be recovered
+from this history. Saver blocks an automatic citation-key change when the item
+has file attachments but `zoteroChanges` is absent, because unknown old paths
+may still have links elsewhere in the vault. Saver also blocks reconciliation
+when a missing managed old attachment is not covered by a supplied verified
+move; a uniquely generated new filename alone does not authorize vault-wide
+link changes. Ambiguity, unavailable paths, occupied note destinations, and
+identity changes remain blockers; automatic updates do not delete files.
 
 Automatic checks can be paused; recovery and manual checks must remain
 available. Paused scan starts preserve existing reviews and finish with
@@ -124,6 +146,5 @@ available. Paused scan starts preserve existing reviews and finish with
 `automaticRecoveryPending` until the recovered plan has been durably handed off.
 Zotero item add, modify, delete, trash, and restore notifications trigger a
 debounced rescan, including direct citation-key and attachment changes. Note
-links do not store attachment history; unmatched links require review and are
-not paired automatically by filename or extension, except for the missing
-old-key generated filename case described above.
+links do not store attachment history; unmatched links without verified item-key
+moves require review and are not paired by filename or extension alone.

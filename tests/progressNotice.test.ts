@@ -288,6 +288,32 @@ describe("progressNotice", () => {
       expect(notice.startCloseTimer).toHaveBeenCalledWith(3000);
     });
 
+    it("shows ongoing work without a success indicator", () => {
+      const notice = {
+        createLine: vi.fn().mockReturnThis(),
+        show: vi.fn(),
+        startCloseTimer: vi.fn(),
+        close: vi.fn(),
+        lines: [{}],
+      };
+      (globalThis as any).addon.data.ztoolkit.ProgressWindow = vi.fn(
+        function () {
+          return notice;
+        },
+      );
+      const dismiss = showDismissibleNotice("Updating", {
+        type: "progress",
+        timeoutMs: 0,
+      });
+      expect(notice.createLine).toHaveBeenCalledWith({
+        text: "Updating",
+        icon: "chrome://zoteroobsidian/content/icons/favicon.svg",
+      });
+      expect(notice.startCloseTimer).not.toHaveBeenCalled();
+      dismiss?.();
+      expect(notice.close).toHaveBeenCalledOnce();
+    });
+
     it("skips a background notice so a minimized Zotero window is not restored", () => {
       const ProgressWindow = vi.fn();
       (globalThis as any).addon.data.ztoolkit.ProgressWindow = ProgressWindow;

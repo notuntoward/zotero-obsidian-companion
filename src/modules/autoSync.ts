@@ -1,3 +1,4 @@
+import { attachmentChanges, saveAttachmentBaseline } from "./attachmentHistory";
 import {
   CitationKeyValidationError,
   getAttachments,
@@ -45,6 +46,7 @@ const deferred = new Map<
 const observed = new Map<string, { snapshot: string; since: number }>();
 const pendingBlocked = new Map<string, string>();
 const changedIdentities = new Set<string>();
+const priorityIdentities = new Set<string>();
 const SETTLE_MS = 500;
 let snapshotRetryAt = 0;
 let lastWarning = "";
@@ -62,6 +64,7 @@ let scanManual = false;
 let scanPreserveExisting = false;
 let allowReviewsBeforeScan = false;
 let dismissSyncNotice: (() => void) | undefined;
+let dismissPriorityNotice: (() => void) | undefined;
 let scanComplete = false;
 let scanSessionMismatch = false;
 let scanIssue = "";
@@ -418,6 +421,8 @@ function isAttachmentMoveRequest(
 }
 
 function warn(message: string): void {
+  dismissPriorityNotice?.();
+  dismissPriorityNotice = undefined;
   Zotero.logError(`[Obsidian sync] ${message}`);
   if (lastWarning !== message) {
     dismissSyncNotice?.();
@@ -435,6 +440,7 @@ function warn(message: string): void {
 export async function syncExistingNotesOnce(
   sessionScan = false,
   refreshItems = false,
+  priority?: ReadonlySet<string>,
 ): Promise<boolean> {
   snapshotRetryAt = 0;
   if (!addon.data.alive) return false;
@@ -464,9 +470,11 @@ export async function syncExistingNotesOnce(
   const issues: NoteMatchIssue[] = [];
   const seenIdentities = new Set<string>();
   for (const identity of identities) {
-    if (!addon.data.alive) return false;
+    if (!addon.data.alive || (sessionScan && collectionRescanPending))
+      return false;
     if (!identity.itemkey) continue;
     const id = `${identity.libraryURI || "legacy"}:${identity.itemkey}`;
+    if (priority && (!identity.libraryURI || !priority.has(id))) continue;
     if (sessionScan && scannedIdentities.has(id)) continue;
     const candidates = [];
     const checkedLibraries: string[] = [];
@@ -576,6 +584,21 @@ export async function syncExistingNotesOnce(
     deferred.delete(id);
     if (blocked.get(id) === snapshot) continue;
     blocked.delete(id);
+    if (
+      payload.automaticAttachments &&
+      identity.libraryURI === payload.libraryURI &&
+      identity.citekey !== payload.citekey &&
+      !dismissPriorityNotice
+    ) {
+      dismissPriorityNotice = showDismissibleNotice(
+        getString("sync-updating"),
+        {
+          type: "progress",
+          onlyWhenZoteroActive: true,
+          timeoutMs: 0,
+        },
+      );
+    }
     let previous = observed.get(id);
     if (!previous || previous.snapshot !== snapshot) {
       previous = { snapshot, since: Date.now() };
@@ -601,6 +624,15 @@ export async function syncExistingNotesOnce(
       complete = false;
       continue;
     }
+    if (
+      payload.automaticAttachments &&
+      identity.libraryURI === payload.libraryURI &&
+      associatedNotes?.length === 1
+    ) {
+      if (identity.citekey === payload.citekey)
+        saveAttachmentBaseline(payload, true);
+      payload.zoteroChanges = attachmentChanges(payload);
+    }
     identifiers.push(id);
     snapshots.push(snapshot);
     items.push(candidates[0]);
@@ -612,7 +644,7 @@ export async function syncExistingNotesOnce(
       a.itemkey.localeCompare(b.itemkey),
   );
   const report = JSON.stringify(issues);
-  if (report !== lastReport) {
+  if (!priority && report !== lastReport) {
     try {
       showNoteMatchReport(issues);
       lastReport = report;
@@ -624,6 +656,7 @@ export async function syncExistingNotesOnce(
       complete = false;
     }
   }
+  if (sessionScan && collectionRescanPending) return false;
   if (!payloads.length || !addon.data.alive)
     return complete && addon.data.alive;
   const journal = readReviewJournal();
@@ -722,6 +755,25 @@ export async function syncExistingNotesOnce(
       );
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
+      const submitted = JSON.parse(snapshots[i]) as {
+        identity: NoteIdentity;
+        associations: string[];
+      };
+      if (
+        (entry.status === "updated" ||
+          (entry.status === "skipped" &&
+            entry.attachmentRenameLinksChecked === true)) &&
+        payloads[i].automaticAttachments &&
+        submitted.identity.libraryURI === payloads[i].libraryURI &&
+        submitted.associations?.length === 1
+      ) {
+        const current = await getSyncPayload(items[i]);
+        const sent = { ...payloads[i] };
+        delete sent.zoteroChanges;
+        delete sent.citationKeyCheck;
+        if (JSON.stringify(current) === JSON.stringify(sent))
+          saveAttachmentBaseline(current);
+      }
       if (entry.status === "error") {
         complete = false;
         scanIssue =
@@ -1847,7 +1899,11 @@ async function run(): Promise<void> {
   running = true;
   let retryDelay = 3000;
   try {
-    if (!(await isObsidianServerReady())) return;
+    if (!(await isObsidianServerReady())) {
+      dismissPriorityNotice?.();
+      dismissPriorityNotice = undefined;
+      return;
+    }
     if (!scanStarted) {
       await scanBoundary({
         action: "initial-review-scan-start",
@@ -1873,6 +1929,22 @@ async function run(): Promise<void> {
       if (!(scanPaused && !scanManual) && !preservationMigrationComplete) {
         await migratePreservedAttachmentSnapshots(postToObsidian);
         preservationMigrationComplete = true;
+      }
+      if (!(scanPaused && !scanManual) && priorityIdentities.size) {
+        const complete = await syncExistingNotesOnce(
+          true,
+          collectionStateDirty,
+          priorityIdentities,
+        );
+        if (!complete) {
+          if (scanIssue) throw new Error(scanIssue);
+          if (snapshotRetryAt)
+            retryDelay = Math.max(0, snapshotRetryAt - Date.now());
+          return;
+        }
+        priorityIdentities.clear();
+        dismissPriorityNotice?.();
+        dismissPriorityNotice = undefined;
       }
       if (!(scanPaused && !scanManual) && !libraryURIsBackfilled) {
         if (!(await fillMissingLibraryURIs({ notify: false }))) {
@@ -1908,6 +1980,8 @@ async function run(): Promise<void> {
       status: scanPaused ? "paused" : "complete",
     });
     scanComplete = true;
+    dismissPriorityNotice?.();
+    dismissPriorityNotice = undefined;
     if (!collectionRescanPending && (!scanPaused || scanManual))
       collectionStateDirty = false;
     dismissSyncNotice?.();
@@ -1919,6 +1993,8 @@ async function run(): Promise<void> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof ScanBusyError) {
+      dismissPriorityNotice?.();
+      dismissPriorityNotice = undefined;
       if (!allowReviewsBeforeScan)
         Zotero.debug(
           "[Obsidian sync] Finishing pending review updates before restarting the initial review scan.",
@@ -1969,6 +2045,8 @@ function restartScan(
   manual = false,
   preserveExisting = false,
 ): void {
+  dismissPriorityNotice?.();
+  dismissPriorityNotice = undefined;
   scanPreserveExisting = preserveExisting && !manual && !scanSessionMismatch;
   allowReviewsBeforeScan = scanStarted && !scanSessionMismatch;
   scanId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -1982,6 +2060,7 @@ function restartScan(
   scannedIdentities.clear();
   reportedUncertain.clear();
   for (const id of changedIdentities) {
+    priorityIdentities.add(id);
     blocked.delete(id);
     pendingBlocked.delete(id);
     deferred.delete(id);
@@ -2035,6 +2114,9 @@ export function requestCollectionRescan(changedItemIDs: number[] = []): void {
 }
 
 export function stopAutoSync(): void {
+  dismissPriorityNotice?.();
+  dismissPriorityNotice = undefined;
+  priorityIdentities.clear();
   dismissSyncNotice?.();
   dismissSyncNotice = undefined;
   reviewPolling = false;

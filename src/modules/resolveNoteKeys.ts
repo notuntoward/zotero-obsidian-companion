@@ -17,6 +17,7 @@ interface Pair {
     itemkey?: string;
     libraryURI?: string;
     citationKeyCheck?: CitationKeyCheck;
+    zoteroChanges?: ZoteroItemPayload["zoteroChanges"];
   };
 }
 
@@ -30,6 +31,7 @@ interface Result {
   expectedZoteroKey?: string;
   token?: string;
   needsAttachmentCheck?: boolean;
+  attachmentRenameLinksChecked?: boolean;
 }
 
 export async function resolveNoteKeyChoices(
@@ -68,7 +70,7 @@ export async function resolveNoteKeyChoices(
       continue;
     const { item, payload } = pairs[index];
     let planCheck = payload.citationKeyCheck;
-    let zoteroChanges: ZoteroItemPayload["zoteroChanges"];
+    let zoteroChanges = payload.zoteroChanges;
     let mayHaveChanged = false;
     try {
       if (choice.status === "set-zotero-key") {

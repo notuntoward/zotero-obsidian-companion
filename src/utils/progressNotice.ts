@@ -194,7 +194,7 @@ export function showInWindowNotice(
 }
 
 type NoticeOptions = {
-  type?: "success" | "fail";
+  type?: "success" | "fail" | "progress";
   headline?: string;
   timeoutMs?: number;
   /** Skip the notice unless Zotero is visible and focused. */
@@ -235,8 +235,9 @@ export function showDismissibleNotice(
     );
     pw.createLine({
       text: message,
-      type: options.type ?? "success",
-      progress: 100,
+      ...(options.type === "progress"
+        ? { icon: pluginIconUrl() }
+        : { type: options.type ?? "success", progress: 100 }),
     }).show(-1);
     applyCompactProgressStyle(pw.lines?.[0]);
     const timeoutMs = options.timeoutMs ?? 3000;

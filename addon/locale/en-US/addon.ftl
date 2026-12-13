@@ -1,4 +1,5 @@
 startup-finish = Zotero Obsidian Companion is ready
+sync-updating = Updating literature note in Obsidian…
 prefs-title = Obsidian
 indicator-column = Obsidian literature note
 indicator-has-note = Obsidian literature note

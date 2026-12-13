@@ -1,4 +1,5 @@
 startup-finish = Zotero Obsidian Companion 已就绪
+sync-updating = 正在更新 Obsidian 文献笔记…
 prefs-title = Obsidian
 indicator-column = Obsidian 文献笔记
 indicator-has-note = Obsidian 文献笔记

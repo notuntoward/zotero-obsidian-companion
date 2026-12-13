@@ -130,6 +130,50 @@ describe("citation-key reconciliation", () => {
     });
   });
 
+  it("retains verified direct-edit history when revalidating a prepared update", async () => {
+    const { pair } = fixture();
+    const changes = {
+      previousCitekey: "old",
+      attachmentMoves: [{ itemkey: "ATT1", from: "old.pdf", to: "before.pdf" }],
+    };
+    const withHistory = {
+      ...pair,
+      payload: { ...pair.payload, zoteroChanges: changes },
+    };
+    mocks.post.mockResolvedValue({
+      results: [{ citekey: "zotero", status: "updated" }],
+    });
+    await resolveNoteKeyChoices("sync", [withHistory], {
+      results: [{ citekey: "zotero", status: "prepared", token: "token" }],
+    });
+    expect(mocks.post).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "apply-sync",
+        data: [expect.objectContaining({ zoteroChanges: changes })],
+      }),
+    );
+  });
+
+  it("preserves a link-checked skip from a prepared plan", async () => {
+    const { pair } = fixture();
+    mocks.post.mockResolvedValue({
+      results: [
+        {
+          citekey: "zotero",
+          status: "skipped",
+          attachmentRenameLinksChecked: true,
+        },
+      ],
+    });
+    const result = await resolveNoteKeyChoices("sync", [pair], {
+      results: [{ citekey: "zotero", status: "prepared", token: "token" }],
+    });
+    expect(result[0]).toMatchObject({
+      status: "skipped",
+      attachmentRenameLinksChecked: true,
+    });
+  });
+
   it("checks Zotero file references before applying duplicate cleanup", async () => {
     const { pair } = fixture();
     mocks.attachmentPaths.mockResolvedValue(["C:\\vault\\survivor.pdf"]);

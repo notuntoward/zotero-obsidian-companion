@@ -20,7 +20,8 @@ External or unindexed links cannot be guaranteed to update.
 
 - Stage: Stage 5 citation-key and attachment reconciliation is implemented and
   covered by focused tests; live Zotero behavior still needs testing.
-- Next: complete Stage 6 manual behavior checks.
+- Next: verify direct-edit history, cross-note links, and rendered highlights in the coordinated real-app workflow, then complete Stage 6 manual behavior checks.
+- Direct edits have a machine-local, durable item-key attachment baseline. Retain it across partial failures, unconfirmed skips, reviews, and restarts; a complete update or explicitly confirmed link-checked skip with a matching fresh Zotero snapshot acknowledges it. Existing libraries without a baseline cannot recover earlier paths.
 - Collection names and Zotero tags are normalized to lowercase, hyphen-separated lists (spaces and underscores become `-`) without `obsLitNote`; hierarchy is not represented.
 - Zotero collection membership is authoritative when collection data is present; Saver updates `zotero_collections` without collection baselines or conflict reviews. Missing collection data preserves the existing value.
 - New and synchronized literature notes keep `zotero_tags` and `zotero_collections` as lists, using `[]` when empty; missing properties on existing notes are repaired through Obsidian's frontmatter API.
@@ -121,8 +122,7 @@ out of note frontmatter is tracked in Stage 5.
       delete files as cleanup.
 - [x] Detect direct filename edits, Zotero rename-button changes, and attachment
       moves accompanying citation-key edits. Match by attachment item key, not
-      extension or filename, except for the missing generated-key filename case
-      below; replacement can create a new key.
+      extension or filename; replacement can create a new key.
 - [x] Show Zotero changes already made separately from proposed note repairs.
       Do not silently consolidate files or infer ambiguous moves.
 - [x] When both applications already link to the same non-empty attachment,
@@ -133,12 +133,14 @@ out of note frontmatter is tracked in Stage 5.
       Citation Key for a uniquely associated library/item: update the note's
       citekey, filename, and managed attachments without key-choice, rename,
       or marker-adoption reviews. Preserve personal content and metadata.
-      Retarget body/page links using verified attachment-item moves; without
-      move history, a missing old-key filename may follow a unique current
-      attachment named with the new key and identical extension. Check that
-      the old target is still missing or empty before writing. Do not delete
-      files, guess arbitrary attachment names, or bypass identity/collision
-      checks. Interrupted automatic updates use the same rules.
+      Retarget body/page links using verified attachment-item moves. Block an
+      automatic citation-key change when the item has file attachments but
+      `zoteroChanges` is absent, because unknown old paths may have links
+      elsewhere in the vault. Also block when a missing managed old attachment
+      is not covered by a supplied verified move; a unique generated filename
+      alone does not authorize vault-wide link changes. Do not delete files,
+      guess arbitrary attachment names, or bypass identity/collision checks.
+      Interrupted automatic updates use the same rules.
 - [x] Journal multi-step work; report partial outcomes and require review when
       history, links, or identities are uncertain.
 - [x] Test multiple PDFs, meaningful names, collisions, missing files, key
@@ -168,13 +170,14 @@ out of note frontmatter is tracked in Stage 5.
   property when supplied? Confirmed. Do not retain collection baselines or
   collection conflict reviews. Preserve missing-data, identity, pause, retry,
   recovery, link-repair, and attachment-preservation safeguards.
-- Attachment identities come from Zotero. Do not add a permanent history
-  snapshot to notes or a shared configuration; resolve new mismatches through
-  the existing checks and reviews. Keep user files safe when history is absent.
+- Attachment identities come from Zotero. Keep durable history machine-local,
+  not in notes or shared configuration. Record verified item-key paths before
+  edits where possible, and retain them until Saver confirms a complete update
+  or an explicit link-checked skip with a matching fresh Zotero snapshot.
+  Keep user files safe when history is absent.
 - Do not pair unmatched note and Zotero attachments by filename or extension
   alone. Without a verified attachment item-key match, show the difference for
-  review rather than automatically repairing the note link, except for the
-  missing generated-key filename case specified in Stage 5.
+  review rather than automatically repairing the note link.
 - Confirmed exception: when both applications already link to the same
   verified non-empty file, trust that shared attachment and remove extra
   Obsidian attachment links whose targets are missing or zero-byte. Preserve
@@ -191,6 +194,14 @@ out of note frontmatter is tracked in Stage 5.
   Verified automatic library/item associations follow Zotero's key without a
   library-wide lookup of the old Obsidian key. Manual choices and legacy
   identities retain citation-key checks; prepared plans remain revalidated.
+  Prioritize notified identities before broad backfill and scanning while
+  preserving the complete association index, recovery journal, duplicate
+  checks, and fallback full scan. In-flight applies are not canceled. A neutral
+  progress notice covers eligible active work, not blocked or offline work.
+  Saver opens and creates by verified item identity and refuses to guess while
+  literature-note indexing is incomplete. Attachment repair reads Markdown
+  bodies only for indexed candidates, but still scans Canvas files; external
+  and unindexed references cannot be guaranteed.
 - In-session notifications must not clear existing reviews or resend every
   unchanged note to Saver. Compare fresh indexed note metadata and current
   Zotero payloads against the session's prior unchanged-input decisions.
