@@ -65,8 +65,8 @@ This plugin was heavily inspired by [MarkDB-Connect](https://github.com/daeh/zot
 
 All commands are accessed by right-clicking any item in your Zotero library and expanding the **Obsidian** menu:
 
-- **Create Lit Note:** Extracts the Zotero item's metadata, abstract, authors, and notes, and sends them to Obsidian. If a note already exists, Obsidian asks what to do.
-- **Open Lit Note:** Tells Obsidian to instantly jump to the literature note corresponding to this Zotero item (based on the citekey).
+- **Create Lit Note:** Extracts the Zotero item's metadata, abstract, authors, and notes, and sends them to Obsidian. Titles containing `|` are reviewed and corrected in Zotero first; individual items can be skipped. If a note already exists, Obsidian asks what to do.
+- **Open Lit Note:** Tells Obsidian to instantly jump to the literature note corresponding to this Zotero item (based on the citekey). If the note is missing and its Zotero title contains `|`, use **Create Lit Note** to review the title first.
 - **Update Lit Note:** Previews and refreshes the selected existing notes' Zotero metadata, citation keys, and attachment links in Obsidian.
 - **Sync Has-note Indicators:** Refreshes the Obsidian literature note column. It also refreshes automatically on startup, after creating a note, and periodically while both apps are open.
 - **Regen Citation Key:** Uses Better BibTeX to propose a citation key for the selected item(s), which you can edit before saving.

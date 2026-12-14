@@ -30,6 +30,7 @@ vi.mock("../src/modules/obsidianConnection", () => ({
 }));
 vi.mock("../src/modules/obsidianPayload", () => ({
   getItemPayload: mocks.getItemPayload,
+  getFieldSafe: (item: any, field: string) => item.getField(field) || undefined,
 }));
 vi.mock("../src/modules/citationKeyCheck", () => ({
   getNoteIdentities: mocks.getNoteIdentities,
@@ -61,6 +62,10 @@ import {
 const mkItem = (citekey: string, regular = true) => ({
   citekey,
   isRegularItem: () => regular,
+  getField: vi.fn((field: string) =>
+    field === "title" ? `Title ${citekey}` : "",
+  ),
+  getCreators: () => [],
   addTag: vi.fn(),
   saveTx: vi.fn().mockResolvedValue(undefined),
 });
@@ -208,6 +213,117 @@ describe("actions", () => {
   });
 
   describe("createLitNotes", () => {
+    it("reviews a pipe-containing title and saves it before building the payload", async () => {
+      let title = "Article | Publication";
+      const item = {
+        ...mkItem("a"),
+        getField: vi.fn((field: string) => (field === "title" ? title : "")),
+        setField: vi.fn((_field: string, value: string) => {
+          title = value;
+        }),
+      };
+      class Dialog {
+        static current: any;
+        elements = new Map<string, any>();
+        buttons = new Map<string, any>();
+        data: any;
+        window = {
+          document: { getElementById: (id: string) => this.elements.get(id) },
+          close: () => this.data?.unloadCallback?.(),
+        };
+        constructor() {
+          Dialog.current = this;
+        }
+        addCell(_row: number, _column: number, props: any) {
+          const visit = (node: any) => {
+            if (node.id)
+              this.elements.set(node.id, {
+                ...node.properties,
+                textContent: "",
+                focus: vi.fn(),
+              });
+            for (const child of node.children ?? []) visit(child);
+          };
+          visit(props);
+          return this;
+        }
+        addButton(_label: string, id: string, options: any = {}) {
+          this.buttons.set(id, options);
+          return this;
+        }
+        setDialogData(data: any) {
+          this.data = data;
+          return this;
+        }
+        open() {
+          this.data.loadCallback?.();
+          return this;
+        }
+      }
+      (globalThis as any).addon.data.ztoolkit = { Dialog };
+      mocks.getItemPayload.mockImplementation(async () => ({
+        citekey: "a",
+        title,
+      }));
+      mocks.postToObsidian.mockResolvedValue({
+        success: true,
+        results: [{ citekey: "a", status: "created" }],
+      });
+
+      const pending = createLitNotes([item]);
+      await Promise.resolve();
+      expect(Dialog.current).toBeDefined();
+      const dialog = Dialog.current;
+      expect(item.setField).not.toHaveBeenCalled();
+      dialog.elements.get("title-review-0").value = "Article";
+      dialog.buttons.get("title-review-continue").callback();
+      await pending;
+
+      expect(item.setField).toHaveBeenCalledWith("title", "Article");
+      expect(item.saveTx).toHaveBeenCalledOnce();
+      expect(mocks.postToObsidian).toHaveBeenCalledWith({
+        action: "create",
+        data: [{ citekey: "a", title: "Article" }],
+      });
+      expect(item.saveTx.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.getItemPayload.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("does not build or post a payload when title review is cancelled", async () => {
+      const item = {
+        ...mkItem("a"),
+        getField: (field: string) =>
+          field === "title" ? "Article | Publication" : "",
+        setField: vi.fn(),
+      };
+      class CancelDialog {
+        data: any;
+        addCell() {
+          return this;
+        }
+        addButton() {
+          return this;
+        }
+        setDialogData(data: any) {
+          this.data = data;
+          return this;
+        }
+        open() {
+          this.data.unloadCallback();
+          return this;
+        }
+      }
+      (globalThis as any).addon.data.ztoolkit = { Dialog: CancelDialog };
+
+      await createLitNotes([item]);
+
+      expect(item.setField).not.toHaveBeenCalled();
+      expect(item.saveTx).not.toHaveBeenCalled();
+      expect(mocks.getItemPayload).not.toHaveBeenCalled();
+      expect(mocks.postToObsidian).not.toHaveBeenCalled();
+    });
+
     it("sends one batched create request without adding Zotero tags", async () => {
       mocks.postToObsidian.mockResolvedValue({
         success: true,

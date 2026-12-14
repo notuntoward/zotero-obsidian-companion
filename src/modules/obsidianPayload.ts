@@ -248,7 +248,7 @@ async function getBibliography(item: any): Promise<string> {
   return bibliography;
 }
 
-function getFieldSafe(item: any, fieldName: string): string | undefined {
+export function getFieldSafe(item: any, fieldName: string): string | undefined {
   try {
     const val = item.getField(fieldName);
     return val ? String(val) : undefined;

@@ -3,6 +3,7 @@
  */
 
 import { getItemPayload } from "./obsidianPayload";
+import { reviewPipeTitles } from "./titleReview";
 import { resolveNoteKeyChoices } from "./resolveNoteKeys";
 import {
   addCitationKeyCheck,
@@ -129,7 +130,22 @@ export async function createLitNotes(items: any[]): Promise<void> {
 
   try {
     recommendBetterBibTeX();
-    const pairs = await buildPayloads(win, targets);
+    const reviewed = await reviewPipeTitles(targets, win);
+    if (!reviewed) return;
+    if (!reviewed.length) {
+      showAlert(
+        win,
+        "No literature notes created",
+        "All selected items were skipped.",
+      );
+      return;
+    }
+    if (reviewed.length < targets.length) {
+      showNotice(
+        `Skipped ${targets.length - reviewed.length} item(s) during title review.`,
+      );
+    }
+    const pairs = await buildPayloads(win, reviewed);
     if (!pairs) return;
 
     const conn = await ensureObsidianConnection({
