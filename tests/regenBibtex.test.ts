@@ -110,4 +110,73 @@ describe("Regen Citation Key", () => {
     expect(item.saveTx).not.toHaveBeenCalled();
     expect(await readSavedKey()).toBe("old-key");
   });
+
+  it("retries when a concurrent update restores the previous key during the first save", async () => {
+    const { item, readSavedKey } = fixture();
+    const save = item.saveTx.getMockImplementation()!;
+    item.saveTx.mockImplementationOnce(async () => {
+      item.setField("citationKey", "old-key");
+      await save();
+    });
+    prompt.mockReturnValue(true);
+
+    await regenBibtexKey([item]);
+
+    expect(item.saveTx).toHaveBeenCalledTimes(2);
+    expect(await readSavedKey()).toBe("proposed-key");
+  });
+
+  it("does not overwrite a different key written during the save", async () => {
+    const { item, readSavedKey } = fixture();
+    const save = item.saveTx.getMockImplementation()!;
+    item.saveTx.mockImplementationOnce(async () => {
+      item.setField("citationKey", "another-key");
+      await save();
+    });
+    prompt.mockReturnValue(true);
+
+    await expect(regenBibtexKey([item])).rejects.toThrow(
+      "Zotero did not retain the selected citation key",
+    );
+    expect(item.saveTx).toHaveBeenCalledOnce();
+    expect(await readSavedKey()).toBe("another-key");
+  });
+
+  it("does not overwrite a different key written while waiting to retry", async () => {
+    const { item, readSavedKey } = fixture();
+    const save = item.saveTx.getMockImplementation()!;
+    item.saveTx.mockImplementationOnce(async () => {
+      item.setField("citationKey", "old-key");
+      await save();
+    });
+    (globalThis as any).Zotero.Promise.delay.mockImplementationOnce(
+      async () => {
+        item.setField("citationKey", "another-key");
+        await save();
+      },
+    );
+    prompt.mockReturnValue(true);
+
+    await expect(regenBibtexKey([item])).rejects.toThrow(
+      "Zotero's citation key changed while editing",
+    );
+    expect(item.saveTx).toHaveBeenCalledOnce();
+    expect(await readSavedKey()).toBe("another-key");
+  });
+
+  it("reports failure after bounded retries if the old key keeps returning", async () => {
+    const { item, readSavedKey } = fixture();
+    const save = item.saveTx.getMockImplementation()!;
+    item.saveTx.mockImplementation(async () => {
+      item.setField("citationKey", "old-key");
+      await save();
+    });
+    prompt.mockReturnValue(true);
+
+    await expect(regenBibtexKey([item])).rejects.toThrow(
+      "Zotero did not retain the selected citation key",
+    );
+    expect(item.saveTx).toHaveBeenCalledTimes(3);
+    expect(await readSavedKey()).toBe("old-key");
+  });
 });

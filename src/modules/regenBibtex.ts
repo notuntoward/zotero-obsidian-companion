@@ -52,13 +52,25 @@ export async function regenBibtexKey(items: any[]) {
     }
 
     if (finalKey && finalKey !== oldKey) {
-      item.setField("citationKey", finalKey);
-      await item.saveTx({ skipDateModifiedUpdate: true });
-      await item.reload();
-      if ((await getCiteKey(item)) !== finalKey) {
-        throw new Error(
-          "Zotero did not retain the selected citation key. Check Better BibTeX and retry.",
-        );
+      let currentKey = await getCiteKey(item);
+      for (let attempt = 0; attempt < 3 && currentKey !== finalKey; attempt++) {
+        if (currentKey !== oldKey) {
+          throw new Error(
+            "Zotero's citation key changed while editing; retry.",
+          );
+        }
+        item.setField("citationKey", finalKey);
+        await item.saveTx({ skipDateModifiedUpdate: true });
+        await item.reload();
+        currentKey = await getCiteKey(item);
+        if (currentKey === finalKey) break;
+        if (currentKey !== oldKey || attempt === 2) {
+          throw new Error(
+            "Zotero did not retain the selected citation key. Check Better BibTeX and retry.",
+          );
+        }
+        await Zotero.Promise.delay(100);
+        currentKey = await getCiteKey(item);
       }
     }
 
